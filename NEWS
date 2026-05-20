@@ -1,6 +1,64 @@
 UNRELEASED
 ----------
 
+* Default Tn5 shift changed from +4/-5 to +4/-4. The 9-bp Tn5 staggered cut
+  places each strand's 5' end 4 bp into the genome from the molecule's
+  centre, so +4/-4 is the symmetric, more accurate convention; the older
+  +4/-5 came from a different interpretation of the cut geometry. The shift
+  can still be customised via --tn5-fwd and --tn5-rev.
+
+* --peaks-max-gap now defaults to 1, which matches MACS3's effective merge
+  gap for single-base tag input and gives the closest agreement with
+  `macs3 callpeak` out of the box.
+
+* New --peaks-split FRAC option (off by default) that splits multi-modal
+  peaks at the valley between adjacent local pileup maxima when the valley
+  is less than FRAC times the lower summit. A typical setting is around 0.5.
+  Uses iterative topographic-prominence noise suppression so shoulder
+  ripples do not trigger spurious splits; one peak with N prominent
+  subpeaks yields N narrowPeak rows. The splitter is internally a lazy
+  max-heap on prominence ratio (O(N log N) per peak in #maxima) with a
+  shared scratch buffer reused across peaks and an early bail-out for
+  trivially short peaks; on a real Arabidopsis ATAC sample --peaks-split
+  adds ~9s on top of plain peak calling (~46s before these changes).
+
+* The peak-calling --peaks-* help text now derives its default values from
+  the DEFAULT_PEAKS_* compile-time constants instead of hardcoded strings.
+
+* The --peaks-qscore track is now continuous through strong peaks. Previously
+  the Poisson upper tail was computed in linear space and underflowed to 0
+  for p < ~1e-308, which produced a discontinuous jump to the PEAKS_MAX_LOG10
+  safety cap (~2992) inside very strong peaks. quaqc now falls back to a
+  log-space approximation when that underflow happens, keeping the qscore
+  smooth across the boundary. Peak boundaries are unchanged; only the
+  -log10(q) values inside strong peaks change (now smooth, magnitudes
+  comparable to MACS3's output). Real-data validation against `macs3 callpeak`
+  with --peaks-max-gap 1 (to match MACS3's tag-size merge for BED input)
+  now gives base-pair Jaccard ~0.97 with 100% / 98% reciprocal peak overlap.
+
+
+* Added MACS3-style, no-control peak calling via --call-peaks. quaqc builds a
+  Tn5-insertion pileup, estimates a local Poisson background, applies a
+  genome-wide Benjamini-Hochberg q-value, and writes an ENCODE narrowPeak file
+  (and, with --peaks-qscore, a -log10(q) bedGraph) per sample. When --peaks is
+  not given, the called peaks also drive the fraction of reads in peaks (FRIP)
+  in the report and JSON. Tunable via --peaks-extsize (150), --peaks-llocal
+  (10000), --peaks-qval (0.05), --peaks-min-len, and --peaks-max-gap. The BAM
+  is read a second time only when this option is enabled; QC runs without it
+  are unchanged. The effective genome size used for the background rate and
+  the Benjamini-Hochberg correction is, by default, the effective nuclear
+  genome size reported by quaqc (summed nuclear chromosome sizes, accounting
+  for --target-list/--blacklist, organelles excluded); --peaks-gsize
+  overrides it with a user-supplied value (e.g. a mappable genome size to
+  match MACS3's -g). In a controlled comparison against `macs3 callpeak` on a
+  real Arabidopsis ATAC-seq sample (identical filtered insertion input, same
+  effective genome size given to both) at the shared default q<=0.05, the
+  calls agree closely (base-pair Jaccard ~0.86-0.88, large majority of peaks
+  reciprocally overlapping). An optional --peaks-slocal term is available but
+  off by default, since MACS3's own no-control path omits it (PeakDetect.py:
+  "slocal and d-size local bias are not calculated") and enabling it lowers
+  MACS3 concordance.
+
 * Fixed the "Number of TSSs" percentage in the text report and JSON output
   sometimes exceeding 100% when TSS windows overlap after expansion.
   bed_n_in_chr now skips hidden duplicate entries written by

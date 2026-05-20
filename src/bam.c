@@ -32,6 +32,7 @@
 #include "hash.h"
 #include "depth.h"
 #include "output.h"
+#include "peaks.h"
 #include "zlib.h"
 
 // Chimeric reads generate multiple lines in a SAM. A random fragment of the
@@ -502,6 +503,35 @@ static stats_t *merge_all_stats_by_type(stats_t *seqs, const int n, enum seq_typ
   }
 }
 
+// Shared with peaks.c (Pass B) ----------------------------------------------------------
+//
+// These wrap the same filtering and Tn5-correction logic used by the main QC pass
+// (Pass A) above, so the peak-calling re-scan (Pass B) sees an identical read set.
+// Keep this the single source of truth: do not duplicate the predicates elsewhere.
+
+bool quaqc_read_passes(const bam1_t *aln, const char *seq, const params_t *params,
+    hts_pos_t *qend_out, hts_pos_t *qlen_out) {
+  if ((aln->core.flag & BAM_FUNMAP) != 0) return false;
+  const hts_pos_t qend = bam_endpos(aln);     // Half open, as in Pass A.
+  const hts_pos_t qlen = bases_covered(aln);
+  if (qend_out != NULL) *qend_out = qend;
+  if (qlen_out != NULL) *qlen_out = qlen;
+  return read_is_visible(aln, seq, qend, params) && passes_filters(aln, qlen, params);
+}
+
+hts_pos_t quaqc_insertion_site(const bam1_t *aln, const hts_pos_t qend,
+    const hts_pos_t seqlen, const params_t *params) {
+  // Mirrors the --bed-ins / --quant insertion expression in quaqc_run().
+  const hts_pos_t tn5_fwd = params->tn5_shift ? params->tn5_fwd : 0;
+  const hts_pos_t tn5_rev = params->tn5_shift ? params->tn5_rev : 0;
+  hts_pos_t c = is_pos_strand(aln)
+    ? aln->core.pos + tn5_fwd
+    : (qend - 1) - tn5_rev;
+  if (c < 0) c = 0;
+  if (seqlen > 0 && c >= seqlen) c = seqlen - 1;
+  return c;
+}
+
 // quaqc_run ----------------------------------------------------------------------
 
 void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t *quant, const int file_index) {
@@ -883,6 +913,12 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
       msg("Warning: Some read sizes likely have been truncated for '%s' (--max-qhist)\n", bam->fn);
     }
     calc_nucl_shared_stats(results->nucl, results->nucl_shared, params);
+  }
+
+  // Pass B: MACS3-style no-control peak calling. Totals (nucl->filt_n,
+  // nuc_act) are now final; hdr and the BAM index are still open.
+  if (params->call_peaks) {
+    quaqc_call_peaks(bam, hdr, results, params, params->peaks == NULL);
   }
 
   if (params->v) {

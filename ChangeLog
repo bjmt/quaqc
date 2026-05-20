@@ -1,3 +1,87 @@
+2026-05-21  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
+
+* peaks.c: Speed up --peaks-split. Add a trivial-peak bail-out (skip the
+  splitter when peak length < 2*min_len; cannot yield two surviving
+  subpeaks). Replace per-peak alloc()/free() with a split_scratch_t struct
+  allocated once per sample and grown on demand (idx, maxima, valley_p/e,
+  prev_l/next_l, alive, splits, heap). Replace the O(N) find-worst-pair
+  scan with a lazy max-heap on prominence ratio (O(log N) per outer step,
+  O(N log N) per peak in #maxima). On a real Arabidopsis ATAC sample
+  --peaks-split 0.5 wall-clock drops from ~66s to ~28s; output unchanged
+  (peak 230 still splits at 4:931600-931853 / 4:931853-932218; 4-way
+  splits at split-prom 0.7 preserved).
+
+2026-05-20  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
+
+* quaqc.h: TN5_REVERSE_SHIFT changed from 5 to 4 (Tn5 default is now
+  +4/-4; see README/NEWS for the geometry rationale).
+* peaks.c, quaqc.h: Default --peaks-max-gap is now 1 (matches MACS3's
+  effective merge gap for single-base tag input). DEFAULT_PEAKS_MAX_GAP
+  reintroduced as a compile-time constant; --peaks-max-gap line in -h
+  derives its default from it via printf, like the other peak options.
+* quaqc.c: Rename CLI flag --peaks-split-prominence -> --peaks-split.
+* quaqc.c: Help text for --peaks-* options now uses DEFAULT_PEAKS_* constants
+  via printf format specifiers rather than hardcoded values, so it tracks
+  the compile-time defaults.
+* doc/quaqc.1.md: Document the --peaks-max-gap default change and the
+  -log10(q) clamp (PEAKS_MAX_LOG10 = 3000) used in the qscore bedGraph.
+* quaqc.c, quaqc.h, peaks.c: New --peaks-split-prominence FRAC option
+  (0<FRAC<1, off by default). After peak calling, splits each peak at the
+  valley between adjacent local pileup maxima when valley.pileup <
+  FRAC * min(maxL.pileup, maxR.pileup). Uses an iterative topographic-
+  prominence pass to suppress shoulder noise (RLE breakpoints in the
+  insertion pileup can produce many spurious tiny local maxima; a
+  one-pass adjacent-pair test misses real subpeaks). Each subpeak is
+  emitted as its own narrowPeak row and is subject to --peaks-min-len
+  independently. Without this flag, behaviour is unchanged.
+* peaks.c: poisson_log10p now falls back to a log-space dominant-term
+  approximation when kf_gammap underflows to 0 in double precision (true
+  for p < ~1e-308, on very strong peaks). Previously such positions were
+  hard-clamped to PEAKS_MAX_LOG10, producing a visible cliff in the qscore
+  track between adjacent bases on either side of the underflow boundary.
+  Peak boundaries are unaffected (the FDR cutoff is far below the underflow
+  region), but the qscore values inside strong peaks are now smooth and
+  comparable in magnitude to MACS3's output (~800 vs ~3000 cap on a real
+  Arabidopsis ATAC sample). The 3000 cap remains as a final safety net.
+
+2026-05-19  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
+
+* peaks.c, peaks.h: New module implementing MACS3-style, no-control peak
+  calling (Pass B): per-chromosome Tn5-insertion pileup, local Poisson lambda
+  from an llocal window + genome-wide rate, genome-wide Benjamini-Hochberg
+  q-values, peak merging/summit, ENCODE narrowPeak + optional -log10(q)
+  bedGraph output
+* bam.c, bam.h: Add quaqc_read_passes() and quaqc_insertion_site() (shared
+  filtering/Tn5 logic so Pass B matches Pass A); call quaqc_call_peaks() after
+  the QC pass when --call-peaks is set
+* quaqc.c, quaqc.h: New options --call-peaks, --peaks-extsize, --peaks-slocal
+  (optional, off by default), --peaks-llocal, --peaks-qval, --peaks-min-len,
+  --peaks-max-gap, --peaks-qscore, --peaks-dir, --peaks-ext, --qscore-ext,
+  with defaults and help text; relax the "--quant requires --peaks" error to
+  a warning + skip when --call-peaks is set
+* peaks.c: Local lambda is max(genome bg, llocal); optional slocal term added
+  (off by default to match MACS3's no-control path, which omits slocal).
+  Validated vs macs3 callpeak on a real Arabidopsis ATAC sample (bp Jaccard
+  ~0.86, ~99%/~89% reciprocal peak overlap on identical insertion input)
+* peaks.c: Effective genome size for lambda_bg and the Benjamini-Hochberg
+  correction is the effective nuclear genome size reported by quaqc
+  (results->nuc_act: summed nuclear chromosome sizes accounting for
+  --target-list/--blacklist, organelles excluded). [A brief experiment using
+  the covered-bases count (results->nucl->cov) was reverted by request; the
+  reported effective nuclear genome size is used instead.] Overridable via
+  --peaks-gsize to match macs3 callpeak -g.
+* quaqc.h: --peaks-qval default kept at 0.05 (a brief change to 0.1, made to
+  compensate for the old genome-size mismatch, was reverted once the covered-
+  bases effective genome size made it unnecessary). Matches MACS3's default.
+* quaqc.c, quaqc.h, peaks.c: New --peaks-gsize option to override the
+  data-driven (covered-bases) effective genome size with a user-supplied
+  value (int64, accepts scientific notation e.g. 1.2e8); unset = covered
+  bases (unchanged default behaviour).
+* output.c, output.h: init_peaks_f()/init_qscore_f(); report and JSON now show
+  the called peak set (count, coverage, FRIP) when peaks are auto-called
+* test/test.sh: Add a deterministic --call-peaks regression (peak coordinates)
+* doc/quaqc.1.md: Document the peak-calling options
+
 2026-05-07  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
 
 * bedidx.c: Fix "Number of TSSs" percentage exceeding 100% when TSS windows

@@ -400,6 +400,100 @@ accomplished using `samtools` in the following manner during alignment:
     with ".bam" the extension is stripped, providing a prettier sample name
     in the output file.
 
+**\--call-peaks**
+:   Call peaks from each sample using a MACS3-style, no-control algorithm, and
+    write them to a Gzipped ENCODE narrowPeak file (`<sample>.narrowPeak.gz`).
+    Peaks are called per sample (one peak set per input BAM). A Tn5-insertion
+    pileup is built with a fixed extension window, a local Poisson background
+    (lambda) is estimated from the genome-wide insertion rate and an `llocal`
+    window, and the resulting p-values are converted to q-values using a
+    genome-wide Benjamini-Hochberg correction. The effective genome size used
+    for both the background rate and the q-value correction is, by default,
+    the effective nuclear genome size reported by quaqc (the summed nuclear
+    chromosome sizes, accounting for `--target-list`/`--blacklist`, with
+    organelles excluded); it can be overridden with `--peaks-gsize` (e.g. to
+    a mappable genome size matching `macs3 callpeak -g`). The BAM is read a
+    second time
+    when this option is set (the QC pass is unaffected); memory use stays low
+    because only one chromosome is held at a time. When `--peaks` is *not*
+    provided, the called peaks also become the peak set used for the fraction
+    of reads in peaks (FRIP) in the report and JSON. When `--peaks` *is*
+    provided it takes precedence for FRIP/`--quant`, but peaks are still called
+    and written. Because the quant matrix needs a single shared peak set across
+    samples, combining `--call-peaks` with `--quant` and no `--peaks` will skip
+    the quant output (with a warning) while still calling peaks.
+
+**\--peaks-extsize**=*INT*
+:   Size of the window each Tn5 insertion site is extended to when building the
+    pileup, centred on the (Tn5-corrected) insertion. Default: 150.
+
+**\--peaks-slocal**=*INT*
+:   Size of an additional, smaller local window used to estimate the local
+    Poisson background (the local lambda becomes the max of the genome-wide
+    rate and the llocal and slocal densities). **Off by default**: MACS3's
+    no-control algorithm deliberately omits the slocal term, and enabling it
+    makes quaqc more conservative and *less* concordant with `macs3 callpeak`
+    for this insertion model. Provided as an optional stringency knob (a
+    typical MACS-style value would be 1000).
+
+**\--peaks-llocal**=*INT*
+:   Size of the large local window used to estimate the local Poisson
+    background. Default: 10000.
+
+**\--peaks-qval**=*NUM*
+:   The q-value (FDR) cutoff for calling a peak. Default: 0.05 (same as
+    `macs3 callpeak`).
+
+**\--peaks-gsize**=*NUM*
+:   Effective genome size used for the background rate and the q-value
+    correction. By default this is the effective nuclear genome size shown in
+    the quaqc report (summed nuclear chromosome sizes, accounting for
+    `--target-list`/`--blacklist`, organelles excluded). Use this option to
+    override it with a specific value, e.g. a mappable genome size to match
+    `macs3 callpeak -g` (scientific notation such as `1.2e8` is accepted).
+
+**\--peaks-min-len**=*INT*
+:   Minimum length of a called peak; shorter peaks are discarded. Defaults to
+    the value of `--peaks-extsize`.
+
+**\--peaks-max-gap**=*INT*
+:   Nearby peaks separated by a gap no larger than this are merged into one.
+    Default: 1, which matches `macs3 callpeak`'s effective merge for single-
+    base tag input.
+
+**\--peaks-split**=*FRAC*
+:   After a peak has been called, split it at the valley between two local
+    pileup maxima whenever the valley pileup is less than `FRAC` times the
+    lower of the two summits' pileup. `0 < FRAC < 1`; a typical value is
+    around 0.5. Off by default. The splitter uses an iterative topographic-
+    prominence pass that suppresses shoulder noise, so only genuinely
+    multi-modal peaks are subdivided. A peak with N prominent subpeaks
+    produces N narrowPeak rows; each is subject to `--peaks-min-len`
+    independently.
+
+**\--peaks-qscore**
+:   In addition to the narrowPeak file, write a Gzipped bedGraph of the
+    -log10(q-value) signal over the enriched regions
+    (`<sample>.qscore.bedGraph.gz`). The track contains only positions whose
+    q-value clears the FDR floor (sub-threshold positions are omitted). The
+    Poisson upper tail is evaluated in log space when the linear-space
+    result would underflow (true for p-values below ~1e-308, in very strong
+    peaks), so the track remains continuous across the double-precision
+    boundary; individual -log10(q-value) values are clamped at 3000 only as
+    a final safety cap.
+
+**\--peaks-dir**=*DIR*
+:   As per the `--bedGraph-dir` option, set the output directory for the
+    narrowPeak (and qscore) files.
+
+**\--peaks-ext**=*STR*
+:   As per the `--keep-ext` option, change the default narrowPeak filename
+    extension. The file is always Gzipped.
+
+**\--qscore-ext**=*STR*
+:   As per the `--keep-ext` option, change the default qscore bedGraph
+    filename extension. The file is always Gzipped.
+
 **\--tn5-fwd**=*INT*
 :   Alter the default value used to shift the 5-prime ends of reads when either
     `--tss-tn5`, `--bedGraph-tn5`, or `--bed-tn5` are used. This value is added

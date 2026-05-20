@@ -41,18 +41,30 @@
 #define DEFAULT_BG_QLEN              100
 #define DEFAULT_THREADS                1
 
-#define DEFAULT_OUT_EXT     ".quaqc.txt"
-#define DEFAULT_BAM_EXT      ".filt.bam"
-#define DEFAULT_BG_EXT    ".bedGraph.gz"
-#define DEFAULT_BED_EXT        ".bed.gz"
+#define DEFAULT_PEAKS_EXTSIZE        150
+#define DEFAULT_PEAKS_SLOCAL        1000
+#define DEFAULT_PEAKS_LLOCAL       10000
+#define DEFAULT_PEAKS_QVAL          0.05
+#define DEFAULT_PEAKS_MAX_GAP          1
+
+#define DEFAULT_OUT_EXT       ".quaqc.txt"
+#define DEFAULT_BAM_EXT        ".filt.bam"
+#define DEFAULT_BG_EXT      ".bedGraph.gz"
+#define DEFAULT_BED_EXT          ".bed.gz"
+#define DEFAULT_PEAKS_EXT    ".narrowPeak.gz"
+#define DEFAULT_QSCORE_EXT   ".qscore.bedGraph.gz"
 
 #define DEFAULT_MITO      "chrM,ChrM,Mt,MT,MtDNA,mit,Mito,mitochondria,mitochondrion"
 #define DEFAULT_PLTD      "chrC,ChrC,Pt,PT,Pltd,Chloro,chloroplast"
 
 #define DEFAULT_RG_TAG              "RG"
 
+// Tn5 shift defaults: in 1.7 the reverse shift changed from 5 to 4. The
+// 9-bp Tn5 staggered cut means each strand's 5' end is 4 bp into the genome
+// from the molecule's centre, so +4/-4 is the symmetric, more accurate
+// convention (the older +4/-5 came from a 9-bp-between-cuts interpretation).
 #define TN5_FORWARD_SHIFT              4
-#define TN5_REVERSE_SHIFT              5
+#define TN5_REVERSE_SHIFT              4
 
 // Functions, macros ------------------------------------------------------------
 
@@ -107,8 +119,16 @@ typedef struct params_t {
   void *mito, *pltd, *tseqs;
   char *title, *out_dir, *out_ext, *keep_dir, *keep_ext, *json, *quant_f;
   char *bg_ext, *bg_dir, *rg_tag, *bed_ext, *bed_dir;
+  char *peaks_ext, *peaks_dir, *qscore_ext;
   void *peaks, *tss, *blist, *tlist, *trg;
   int peaks_n, tss_n, blist_n, tlist_n, trg_n, tn5_fwd, tn5_rev;
+  // Peak calling (--call-peaks); peaks_max_gap < 0 means "use peaks_extsize".
+  // peaks_gsize > 0 overrides the default effective nuclear genome size.
+  // peaks_split_prom > 0 enables topographic-prominence subpeak splitting.
+  bool call_peaks, peaks_qscore;
+  int peaks_extsize, peaks_slocal, peaks_llocal, peaks_min_len, peaks_max_gap;
+  int64_t peaks_gsize;
+  double peaks_qval, peaks_split_prom;
   uint8_t mapq;
   hts_pos_t qlen_min, flen_min, qlen_max, flen_max;
   int threads, depth_max, qhist_max, fhist_max, tss_size, tss_qlen, bg_qlen;
@@ -166,6 +186,10 @@ typedef struct results_t {
   int64_t pltd_act, pltd_sum, pltd_n;
   int64_t r_mapped, r_mapped_bl, r_unmapped;
   int64_t r_total, r_seen, r_filt;
+  // Peak calling: number of peaks called for this sample; peaks_auto is true
+  // when the called peaks were also used as the FRiP/quant peak set.
+  int64_t peaks_called;
+  bool peaks_auto;
   globals_t *nucl_shared;
   stats_t *seqs;
   stats_t *nucl;

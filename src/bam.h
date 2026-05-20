@@ -26,4 +26,10 @@
 
 void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t *quant, const int file_index);
 
+// Shared with peaks.c so Pass B filters reads identically to Pass A.
+bool quaqc_read_passes(const bam1_t *aln, const char *seq, const params_t *params,
+    hts_pos_t *qend_out, hts_pos_t *qlen_out);
+hts_pos_t quaqc_insertion_site(const bam1_t *aln, const hts_pos_t qend,
+    const hts_pos_t seqlen, const params_t *params);
+
 #endif

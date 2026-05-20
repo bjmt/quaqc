@@ -184,6 +184,42 @@ gzFile init_bed_f(const char *fn, const params_t *params) {
   return bed;
 }
 
+// --call-peaks ----------------------------------------------------------------------
+
+gzFile init_peaks_f(const char *fn, const params_t *params) {
+  char *pk_fn = make_new_fn(fn, params->peaks_dir, params->peaks_ext, true);
+  if (check_if_matching_fn(fn, pk_fn)) {
+    error(params->qerr, "narrowPeak file cannot have an identical path as input '%s'.", fn);
+    free(pk_fn);
+    return NULL;
+  }
+  gzFile pk = gzopen(pk_fn, "wb");
+  if (pk == NULL) {
+    error(params->qerr, "Cannot create narrowPeak file '%s': %s", pk_fn, strerror(errno));
+    free(pk_fn);
+    return NULL;
+  }
+  free(pk_fn);
+  return pk;
+}
+
+gzFile init_qscore_f(const char *fn, const params_t *params) {
+  char *qs_fn = make_new_fn(fn, params->peaks_dir, params->qscore_ext, true);
+  if (check_if_matching_fn(fn, qs_fn)) {
+    error(params->qerr, "qscore file cannot have an identical path as input '%s'.", fn);
+    free(qs_fn);
+    return NULL;
+  }
+  gzFile qs = gzopen(qs_fn, "wb");
+  if (qs == NULL) {
+    error(params->qerr, "Cannot create qscore file '%s': %s", qs_fn, strerror(errno));
+    free(qs_fn);
+    return NULL;
+  }
+  free(qs_fn);
+  return qs;
+}
+
 // --quant ---------------------------------------------------------------------
 
 void write_quant_table(const params_t *params, const quant_t *quant) {
@@ -657,11 +693,12 @@ int append_json_result(char *fn, results_t *results, const params_t *params) {
     fjson_write(fjson, "              }\n");
     fjson_write(fjson, "            },\n");
   }
-  if (params->peaks == NULL) {
+  if (params->peaks == NULL && !results->peaks_auto) {
     fjson_write(fjson, "            \"peaks\": null,\n");
   } else {
     double peaks_cov = calc_pct(null_get(results->nucl, peaks_total), null_get(results->nucl, actual));
     fjson_write(fjson, "            \"peaks\": {\n");
+    fjson_write(fjson, "              \"called\": %s,\n", strbool(results->peaks_auto));
     fjson_write(fjson, "              \"n\": %d,\n", null_get(results->nucl, peaks_n));
     fjson_write(fjson, "              \"coverage\": %f,\n", peaks_cov / 100.0);
     fjson_write(fjson, "              \"fraction_of_reads_in_peaks\": %f\n", null_get(results->nucl, frip));
@@ -1237,20 +1274,32 @@ int print_results(char *fn, results_t *results, const params_t *params) {
     fprintf(fout, " Max:                        %'14"PRId64"%%\n", null_get(results->nucl, max_gc));
   }
   fputc('\n', fout);
-  int peaks_n = params->peaks_n;
-  int peaks_nuc_n = null_get(results->nucl, peaks_n);
-  double peaks_nuc_pct = calc_pct(peaks_nuc_n, peaks_n);
-  printWS(WS, fout);
-  fprintf(fout, "Number of peaks:                %'14d (%'.1f%%)\n", peaks_nuc_n, peaks_nuc_pct);
-  double peaks_cov = calc_pct(null_get(results->nucl, peaks_total), null_get(results->nucl, actual));
-  printWS(WS, fout);
-  fprintf(fout, "Peak coverage:                  %18.3f%%\n", peaks_cov);
-  if (params->peaks == NULL) {
+  if (params->peaks == NULL && results->peaks_auto) {
+    // Peaks were called by quaqc (--call-peaks, no --peaks); report the
+    // called set rather than an input BED.
     printWS(WS, fout);
-    fprintf(fout, "Fraction of reads in peaks:                ---\n");
-  } else {
+    fprintf(fout, "Number of peaks (called):       %'14"PRId64"\n", results->peaks_called);
+    double peaks_cov = calc_pct(null_get(results->nucl, peaks_total), null_get(results->nucl, actual));
+    printWS(WS, fout);
+    fprintf(fout, "Peak coverage:                  %18.3f%%\n", peaks_cov);
     printWS(WS, fout);
     fprintf(fout, "Fraction of reads in peaks:     %'18.3f%%\n", 100.0 * null_get(results->nucl, frip));
+  } else {
+    int peaks_n = params->peaks_n;
+    int peaks_nuc_n = null_get(results->nucl, peaks_n);
+    double peaks_nuc_pct = calc_pct(peaks_nuc_n, peaks_n);
+    printWS(WS, fout);
+    fprintf(fout, "Number of peaks:                %'14d (%'.1f%%)\n", peaks_nuc_n, peaks_nuc_pct);
+    double peaks_cov = calc_pct(null_get(results->nucl, peaks_total), null_get(results->nucl, actual));
+    printWS(WS, fout);
+    fprintf(fout, "Peak coverage:                  %18.3f%%\n", peaks_cov);
+    if (params->peaks == NULL) {
+      printWS(WS, fout);
+      fprintf(fout, "Fraction of reads in peaks:                ---\n");
+    } else {
+      printWS(WS, fout);
+      fprintf(fout, "Fraction of reads in peaks:     %'18.3f%%\n", 100.0 * null_get(results->nucl, frip));
+    }
   }
   fputc('\n', fout);
   int tss_n = params->tss_n;

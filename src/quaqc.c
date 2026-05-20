@@ -140,7 +140,20 @@ enum opts_enum {
   QUANT_TN5,
   QUANT_PN,
   TN5_FWD,
-  TN5_REV
+  TN5_REV,
+  CALL_PEAKS,
+  PEAKS_EXTSIZE,
+  PEAKS_SLOCAL,
+  PEAKS_LLOCAL,
+  PEAKS_QVAL,
+  PEAKS_GSIZE,
+  PEAKS_MIN_LEN,
+  PEAKS_MAX_GAP,
+  PEAKS_SPLIT,
+  PEAKS_DIR,
+  PEAKS_EXT,
+  PEAKS_QSCORE,
+  QSCORE_EXT
 };
 
 static const char *opts_short = "m:p:n:t:b:2q:o:t:Sk:K:j:BfhcvJ:0P:T:NDO:AdLi:r:R:VeQ";
@@ -200,6 +213,19 @@ static struct option opts_long[] = {
   { "quant-ins",     no_argument,       0, QUANT_INS     },
   { "quant-tn5",     no_argument,       0, QUANT_TN5     },
   { "quant-pn",      no_argument,       0, QUANT_PN      },
+  { "call-peaks",    no_argument,       0, CALL_PEAKS    },
+  { "peaks-extsize", required_argument, 0, PEAKS_EXTSIZE },
+  { "peaks-slocal",  required_argument, 0, PEAKS_SLOCAL  },
+  { "peaks-llocal",  required_argument, 0, PEAKS_LLOCAL  },
+  { "peaks-qval",    required_argument, 0, PEAKS_QVAL    },
+  { "peaks-gsize",   required_argument, 0, PEAKS_GSIZE   },
+  { "peaks-min-len", required_argument, 0, PEAKS_MIN_LEN },
+  { "peaks-max-gap", required_argument, 0, PEAKS_MAX_GAP },
+  { "peaks-split",   required_argument, 0, PEAKS_SPLIT   },
+  { "peaks-dir",     required_argument, 0, PEAKS_DIR     },
+  { "peaks-ext",     required_argument, 0, PEAKS_EXT     },
+  { "peaks-qscore",  no_argument,       0, PEAKS_QSCORE  },
+  { "qscore-ext",    required_argument, 0, QSCORE_EXT    },
   { "tn5-fwd",       required_argument, 0, TN5_FWD       },
   { "tn5-rev",       required_argument, 0, TN5_REV       },
   { "omit-gc",       no_argument,       0, OMIT_GC       },
@@ -305,6 +331,26 @@ static void help(void) {
     "     --quant-tn5            Adjust coordinates to account for Tn5 shift (+%d/-%d).\n"
     "     --quant-pn             Use pretty names instead of full file paths.\n"
     "\n"
+    "Peak calling options:\n"
+    "     --call-peaks           Call peaks and write <sample>.narrowPeak.gz.\n"
+    "                            Without --peaks, the called peaks also set FRiP.\n"
+    "     --peaks-extsize  INT   Tn5 insertion extension window. [%d]\n"
+    "     --peaks-slocal   INT   Small local lambda window (off by default;\n"
+    "                            MACS3's no-control mode omits it). E.g. %d.\n"
+    "     --peaks-llocal   INT   Large local lambda window size. [%d]\n"
+    "     --peaks-qval     NUM   q-value (FDR) cutoff. [%g]\n"
+    "     --peaks-gsize    NUM   Effective genome size for lambda/FDR.\n"
+    "                            [effective nuclear genome size; accepts e.g. 1.2e8]\n"
+    "     --peaks-min-len  INT   Minimum peak length. [--peaks-extsize]\n"
+    "     --peaks-max-gap  INT   Max gap to merge peaks. [%d]\n"
+    "     --peaks-split    FRAC  Split a peak at the valley between two local\n"
+    "                            maxima whose lower summit is >FRAC times the\n"
+    "                            valley pileup. 0<FRAC<1. Off by default.\n"
+    "     --peaks-qscore         Also write a -log10(q) bedGraph track.\n"
+    "     --peaks-dir      DIR   Output directory for peak files.\n"
+    "     --peaks-ext      STR   Filename extension for narrowPeak. [%s]\n"
+    "     --qscore-ext     STR   Filename extension for qscore track. [%s]\n"
+    "\n"
     "Modify the adjustments for the various --***-tn5 options:\n"
     "     --tn5-fwd        INT   Change the global Tn5 shift for forward reads. [%d]\n"
     "     --tn5-rev        INT   Change the global Tn5 shift for reverse reads. [%d]\n"
@@ -324,6 +370,9 @@ static void help(void) {
     , DEFAULT_OUT_EXT, DEFAULT_BAM_EXT, DEFAULT_BG_QLEN, TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT, DEFAULT_BG_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT, DEFAULT_BED_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT
+    , DEFAULT_PEAKS_EXTSIZE, DEFAULT_PEAKS_SLOCAL, DEFAULT_PEAKS_LLOCAL
+    , DEFAULT_PEAKS_QVAL, DEFAULT_PEAKS_MAX_GAP
+    , DEFAULT_PEAKS_EXT, DEFAULT_QSCORE_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT
     , DEFAULT_THREADS
   );
@@ -339,6 +388,16 @@ static int parse_num(const char *str) {
     quit("Parameter value '%s' is too large to be parsed as an integer.", str);
   }
   return (int)num;
+}
+
+static double parse_dbl(const char *str) {
+  errno = 0;
+  char *end = NULL;
+  double num = strtod(str, &end);
+  if (errno == ERANGE || end == str) {
+    quit("Could not parse '%s' as a number.", str);
+  }
+  return num;
 }
 
 static void check_inputs(char **files, const int n) {
@@ -519,6 +578,7 @@ static params_t *init_params(int argc, char **argv) {
   params->rg_tag    = DEFAULT_RG_TAG;
   params->tn5_fwd   = TN5_FORWARD_SHIFT;
   params->tn5_rev   = TN5_REVERSE_SHIFT;
+  params->peaks_max_gap = -1;  // -1 = derive from read length at call time.
   params->qerr      = true;
   params->threads   = DEFAULT_THREADS;
   return params;
@@ -1200,6 +1260,119 @@ static int quaqc_main(int argc, char *argv[]) {
         }
         params->quant_pn = true;
         break;
+      case CALL_PEAKS:
+        if (params->call_peaks) {
+          quit("--call-peaks has already been set.");
+        }
+        params->call_peaks = true;
+        break;
+      case PEAKS_EXTSIZE:
+        if (params->peaks_extsize != 0) {
+          quit("--peaks-extsize has already been set.");
+        }
+        params->peaks_extsize = parse_num(optarg);
+        if (params->peaks_extsize < 1) {
+          quit("--peaks-extsize must be a positive integer.");
+        }
+        break;
+      case PEAKS_SLOCAL:
+        if (params->peaks_slocal != 0) {
+          quit("--peaks-slocal has already been set.");
+        }
+        params->peaks_slocal = parse_num(optarg);
+        if (params->peaks_slocal < 1) {
+          quit("--peaks-slocal must be a positive integer.");
+        }
+        break;
+      case PEAKS_LLOCAL:
+        if (params->peaks_llocal != 0) {
+          quit("--peaks-llocal has already been set.");
+        }
+        params->peaks_llocal = parse_num(optarg);
+        if (params->peaks_llocal < 1) {
+          quit("--peaks-llocal must be a positive integer.");
+        }
+        break;
+      case PEAKS_QVAL:
+        if (params->peaks_qval != 0.0) {
+          quit("--peaks-qval has already been set.");
+        }
+        params->peaks_qval = parse_dbl(optarg);
+        if (params->peaks_qval <= 0.0 || params->peaks_qval >= 1.0) {
+          quit("--peaks-qval must be between 0 and 1 (exclusive).");
+        }
+        break;
+      case PEAKS_GSIZE: {
+        if (params->peaks_gsize != 0) {
+          quit("--peaks-gsize has already been set.");
+        }
+        double gs = parse_dbl(optarg);   // accepts e.g. 1.2e8
+        if (gs < 1.0) {
+          quit("--peaks-gsize must be a positive value.");
+        }
+        params->peaks_gsize = (int64_t) gs;
+        break;
+      }
+      case PEAKS_MIN_LEN:
+        if (params->peaks_min_len != 0) {
+          quit("--peaks-min-len has already been set.");
+        }
+        params->peaks_min_len = parse_num(optarg);
+        if (params->peaks_min_len < 1) {
+          quit("--peaks-min-len must be a positive integer.");
+        }
+        break;
+      case PEAKS_MAX_GAP:
+        if (params->peaks_max_gap != -1) {
+          quit("--peaks-max-gap has already been set.");
+        }
+        params->peaks_max_gap = parse_num(optarg);
+        if (params->peaks_max_gap < 0) {
+          quit("--peaks-max-gap cannot be a negative value.");
+        }
+        break;
+      case PEAKS_SPLIT:
+        if (params->peaks_split_prom != 0.0) {
+          quit("--peaks-split has already been set.");
+        }
+        params->peaks_split_prom = parse_dbl(optarg);
+        if (params->peaks_split_prom <= 0.0 || params->peaks_split_prom >= 1.0) {
+          quit("--peaks-split must be between 0 and 1 (exclusive).");
+        }
+        break;
+      case PEAKS_DIR:
+        if (params->peaks_dir != NULL) {
+          quit("--peaks-dir has already been set.");
+        }
+        params->peaks_dir = optarg;
+        if (!check_dir(params->peaks_dir)) {
+          quit("Incorrect directory provided to --peaks-dir.");
+        }
+        break;
+      case PEAKS_EXT:
+        if (params->peaks_ext != NULL) {
+          quit("--peaks-ext has already been set.");
+        }
+        params->peaks_ext = optarg;
+        if (strlen(params->peaks_ext) < 1) {
+          quit("--peaks-ext cannot be an empty string.");
+        }
+        break;
+      case PEAKS_QSCORE:
+        if (params->peaks_qscore) {
+          quit("--peaks-qscore has already been set.");
+        }
+        params->peaks_qscore = true;
+        break;
+      case QSCORE_EXT:
+        if (params->qscore_ext != NULL) {
+          quit("--qscore-ext has already been set.");
+        }
+        params->qscore_ext = optarg;
+        if (strlen(params->qscore_ext) < 1) {
+          quit("--qscore-ext cannot be an empty string.");
+        }
+        break;
       case TN5_FWD:
         if (params->tn5_fwd != TN5_FORWARD_SHIFT) {
           quit("--tn5-fwd has already been set.");
@@ -1281,10 +1454,19 @@ static int quaqc_main(int argc, char *argv[]) {
   params->flag_n = optind - 1;
   sample_count = argc - optind;
 
-  if (params->quant_f != NULL) {
-    if (peak_bed == NULL) {
+  if (params->quant_f != NULL && peak_bed == NULL) {
+    // The quant matrix needs one shared peak set across all samples; per-sample
+    // called peaks cannot form a coherent peak x sample matrix. Skip quant but
+    // still call/emit peaks (and use them for FRiP) per sample.
+    if (params->call_peaks) {
+      warn("--quant needs a shared peak set via --peaks; quant skipped (peaks still called).");
+      params->quant_f = NULL;
+    } else {
       quit("--quant requires --peaks to be set.");
     }
+  }
+
+  if (params->quant_f != NULL) {
     quant = init_quant(sample_count);
     for (int i = 0; i < sample_count; i++) {
       if (params->quant_pn) {
@@ -1432,6 +1614,13 @@ static int quaqc_main(int argc, char *argv[]) {
   if (params->out_ext == NULL) params->out_ext = DEFAULT_OUT_EXT;
   if (params->bg_ext == NULL) params->bg_ext = DEFAULT_BG_EXT;
   if (params->bed_ext == NULL) params->bed_ext = DEFAULT_BED_EXT;
+  if (params->peaks_ext == NULL) params->peaks_ext = DEFAULT_PEAKS_EXT;
+  if (params->qscore_ext == NULL) params->qscore_ext = DEFAULT_QSCORE_EXT;
+  if (params->peaks_extsize == 0) params->peaks_extsize = DEFAULT_PEAKS_EXTSIZE;
+  // peaks_slocal stays 0 (disabled) unless the user sets it: MACS3's no-control
+  // path omits slocal, and enabling it reduces MACS3 agreement for this model.
+  if (params->peaks_llocal == 0) params->peaks_llocal = DEFAULT_PEAKS_LLOCAL;
+  if (params->peaks_qval == 0.0) params->peaks_qval = DEFAULT_PEAKS_QVAL;
 
   time_t time_start = time(NULL);
 
