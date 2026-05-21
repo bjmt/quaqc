@@ -21,7 +21,7 @@
  */
 
 #include "quaqc.h"
-#include "zlib.h"
+#include "htslib/bgzf.h"
 
 samFile *init_filtered_bam(bam_hdr_t *hdr, const char *fn, const params_t *params);
 
@@ -35,13 +35,13 @@ int append_json_fail(char *fn);
 
 int append_json_result(char *fn, results_t *results, const params_t *params);
 
-gzFile init_bedGraph_f(const char *fn, const params_t *params);
+BGZF *init_bedGraph_f(const char *fn, const params_t *params);
 
-gzFile init_bed_f(const char *fn, const params_t *params);
+BGZF *init_bed_f(const char *fn, const params_t *params);
 
-gzFile init_peaks_f(const char *fn, const params_t *params);
+BGZF *init_peaks_f(const char *fn, const params_t *params);
 
-gzFile init_qscore_f(const char *fn, const params_t *params);
+BGZF *init_qscore_f(const char *fn, const params_t *params);
 
 void write_quant_table(const params_t *params, const quant_t *quant);
 

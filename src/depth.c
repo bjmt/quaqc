@@ -20,6 +20,7 @@
 #include <stdint.h>
 #include "quaqc.h"
 #include "depth.h"
+#include "bgzio.h"
 
 #ifndef kroundup32
 #define kroundup32(x) (--(x), (x)|=(x)>>1, (x)|=(x)>>2, (x)|=(x)>>4, (x)|=(x)>>8, (x)|=(x)>>16, ++(x))
@@ -117,13 +118,13 @@ void purge_and_reset_depths(void *depths, int64_t *hist, const int depths_max) {
 #endif
 }
 
-void purge_and_reset_bedGraph(gzFile bgfile, void *bedGraph, const char *chr) {
+void purge_and_reset_bedGraph(BGZF *bgfile, void *bedGraph, const char *chr) {
   depths_t *b = (depths_t *) bedGraph;
   for (int64_t i = b->beg; i < b->end; i++) {
     if (b->hist[i & (b->size - 1)] != 0) {
-      gzprintf(bgfile, "%s\t%lld", chr, i);
+      bgzf_printf(bgfile, "%s\t%lld", chr, i);
       while (i + 1 < b->end && b->hist[i & (b->size - 1)] == b->hist[(i + 1) & (b->size - 1)]) i++;
-      gzprintf(bgfile, "\t%lld\t%lld\n", i + 1, b->hist[i & (b->size - 1)]);
+      bgzf_printf(bgfile, "\t%lld\t%lld\n", i + 1, b->hist[i & (b->size - 1)]);
     }
   }
   for (int64_t i = 0; i < b->size; i++) {
@@ -133,11 +134,11 @@ void purge_and_reset_bedGraph(gzFile bgfile, void *bedGraph, const char *chr) {
   b->end = -1;
 }
 
-void purge_and_reset_bed(gzFile bedfile, void *bed, const char *chr) {
+void purge_and_reset_bed(BGZF *bedfile, void *bed, const char *chr) {
   depths_t *b = (depths_t *) bed;
   for (int64_t i = b->beg; i < b->end; i++) {
     while (b->hist[i & (b->size - 1)] != 0) {
-      gzprintf(bedfile, "%s\t%lld\t%lld\n", chr, i, i + 1);
+      bgzf_printf(bedfile, "%s\t%lld\t%lld\n", chr, i, i + 1);
       b->hist[i & (b->size - 1)]--;
     }
   }
@@ -145,7 +146,7 @@ void purge_and_reset_bed(gzFile bedfile, void *bed, const char *chr) {
   b->end = -1;
 }
 
-void add_read_to_bedGraph(gzFile bgfile, void *bedGraph, const hts_pos_t qbeg0, const hts_pos_t qbeg, const hts_pos_t qend, const char *chr) {
+void add_read_to_bedGraph(BGZF *bgfile, void *bedGraph, const hts_pos_t qbeg0, const hts_pos_t qbeg, const hts_pos_t qend, const char *chr) {
   depths_t *b = (depths_t *) bedGraph;
   if (b->end == -1) {
     b->beg = qbeg0;
@@ -155,9 +156,9 @@ void add_read_to_bedGraph(gzFile bgfile, void *bedGraph, const hts_pos_t qbeg0, 
   if (qbeg0 > b->beg) {
     for (int64_t i = b->beg; i < qbeg0; i++) {
       if (b->hist[i & (b->size - 1)] != 0) {
-        gzprintf(bgfile, "%s\t%lld", chr, i);
+        bgzf_printf(bgfile, "%s\t%lld", chr, i);
         while (i + 1 < qbeg0 && b->hist[i & (b->size - 1)] == b->hist[(i + 1) & (b->size - 1)]) i++;
-        gzprintf(bgfile, "\t%lld\t%lld\n", i + 1, b->hist[i & (b->size - 1)]);
+        bgzf_printf(bgfile, "\t%lld\t%lld\n", i + 1, b->hist[i & (b->size - 1)]);
       }
     }
     for (int64_t i = b->beg; i < qbeg0; i++) {
@@ -171,7 +172,7 @@ void add_read_to_bedGraph(gzFile bgfile, void *bedGraph, const hts_pos_t qbeg0, 
   }
 }
 
-void add_insertion_to_bed(gzFile bedfile, void *bed, const hts_pos_t qbeg0, const hts_pos_t insertion, const char *chr) {
+void add_insertion_to_bed(BGZF *bedfile, void *bed, const hts_pos_t qbeg0, const hts_pos_t insertion, const char *chr) {
   depths_t *b = (depths_t *) bed;
   if (b->end == -1) {
     b->beg = qbeg0;
@@ -181,7 +182,7 @@ void add_insertion_to_bed(gzFile bedfile, void *bed, const hts_pos_t qbeg0, cons
   if (qbeg0 > b->beg) {
     for (int64_t i = b->beg; i < qbeg0; i++) {
       while (b->hist[i & (b->size - 1)] != 0) {
-        gzprintf(bedfile, "%s\t%lld\t%lld\n", chr, i, i + 1);
+        bgzf_printf(bedfile, "%s\t%lld\t%lld\n", chr, i, i + 1);
         b->hist[i & (b->size - 1)]--;
       }
     }

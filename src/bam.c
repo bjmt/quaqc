@@ -33,7 +33,7 @@
 #include "depth.h"
 #include "output.h"
 #include "peaks.h"
-#include "zlib.h"
+#include "bgzio.h"
 
 // Chimeric reads generate multiple lines in a SAM. A random fragment of the
 // read will be assigned as a primary alignment, whereas the remaining fragments
@@ -546,8 +546,8 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
   void *bed = NULL;
   samFile *filt_bam = NULL;
   depths = init_depths();
-  gzFile bedGraph_f = NULL;
-  gzFile bed_f = NULL;
+  BGZF *bedGraph_f = NULL;
+  BGZF *bed_f = NULL;
 
   if (params->bedGraph) {
     bedGraph = init_bedGraph(params);
@@ -800,9 +800,9 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
                     bed_qend = max(0, bed_qend - bed_tn5_rev);
                   }
                   if ((aln->core.flag & BAM_FPAIRED) != 0) {
-                    gzprintf(bed_f, "%s\t%lld\t%lld\t%s/%c\t%d\t%c\n", hdr->target_name[i], bed_qbeg, bed_qend, bam_get_qname(aln), is_frag_r1(aln) ? '1' : '2', aln->core.qual, is_pos_strand(aln) ? '+' : '-');
+                    bgzf_printf(bed_f, "%s\t%lld\t%lld\t%s/%c\t%d\t%c\n", hdr->target_name[i], bed_qbeg, bed_qend, bam_get_qname(aln), is_frag_r1(aln) ? '1' : '2', aln->core.qual, is_pos_strand(aln) ? '+' : '-');
                   } else {
-                    gzprintf(bed_f, "%s\t%lld\t%lld\t%s\t%d\t%c\n", hdr->target_name[i], bed_qbeg, bed_qend, bam_get_qname(aln), aln->core.qual, is_pos_strand(aln) ? '+' : '-');
+                    bgzf_printf(bed_f, "%s\t%lld\t%lld\t%s\t%d\t%c\n", hdr->target_name[i], bed_qbeg, bed_qend, bam_get_qname(aln), aln->core.qual, is_pos_strand(aln) ? '+' : '-');
                   }
                 }
               }
@@ -953,17 +953,15 @@ run_quaqc_end:
   if (filt_bam != NULL) hts_close(filt_bam);
   if (bedGraph != NULL) {
     destroy_depths(bedGraph);
-    if (bedGraph_f != NULL && gzclose(bedGraph_f) != Z_OK) {
-      int e;
-      error(params->qerr, "Failed to close bedGraph file: %s", gzerror(bedGraph_f, &e));
+    if (bedGraph_f != NULL && bgzf_close(bedGraph_f) < 0) {
+      error(params->qerr, "Failed to close bedGraph file for '%s'.", bam->fn);
     }
   }
   if (bed != NULL) {
     destroy_depths(bed);
   }
-  if (bed_f != NULL && gzclose(bed_f) != Z_OK) {
-    int e;
-    error(params->qerr, "Failed to close bed file: %s", gzerror(bed_f, &e));
+  if (bed_f != NULL && bgzf_close(bed_f) < 0) {
+    error(params->qerr, "Failed to close bed file for '%s'.", bam->fn);
   }
 
   results->time_end = time(NULL);

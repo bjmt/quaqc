@@ -1,6 +1,18 @@
 UNRELEASED
 ----------
 
+* The gzipped genomic-interval outputs -- bedGraph (--bedGraph), BED (--bed),
+  narrowPeak and qscore bedGraph (--call-peaks / --peaks-qscore) -- are now
+  written as BGZF (block-gzip) via htslib instead of plain gzip. The files
+  keep their .gz extension and remain readable by `gzip -dc`/`zcat`/zlib, but
+  are now tabix-indexable (e.g. `tabix -s 1 -b 2 -e 3 sample.bed.gz`). The
+  quant TSV and JSON outputs are unchanged.
+
+* The qscore bedGraph (--peaks-qscore) is now run-length encoded across
+  consecutive retained segments that share the same qscore, matching the
+  semantics of the regular --bedGraph emitter. Reduces the row count by
+  ~10% on real ATAC data; no information loss.
+
 * Default Tn5 shift changed from +4/-5 to +4/-4. The 9-bp Tn5 staggered cut
   places each strand's 5' end 4 bp into the genome from the molecule's
   centre, so +4/-4 is the symmetric, more accurate convention; the older

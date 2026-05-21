@@ -319,11 +319,14 @@ accomplished using `samtools` in the following manner during alignment:
     exists, it will be stripped.
 
 **-B**, **\--bedGraph**
-:   Output a Gzipped bedGraph of the alignments passing all filters within
-    target regions. Only limited memory is used to store bedGraph records
-    which are output on the fly. This means that some consecutive positions
-    with identical scores will sometimes be present as distinct ranges if
-    quaqc ran out of memory to store such records simultaneously. 
+:   Output a BGZF-compressed bedGraph of the alignments passing all filters
+    within target regions. The file remains a valid gzip stream readable by
+    `gzip -dc`/`zcat`/zlib, and is additionally indexable with
+    `tabix -s 1 -b 2 -e 3 sample.bedGraph.gz`. Only limited memory is used
+    to store bedGraph records which are output on the fly. This means that
+    some consecutive positions with identical scores will sometimes be
+    present as distinct ranges if quaqc ran out of memory to store such
+    records simultaneously.
 
 **\--bedGraph-qlen**=*INT*
 :   When outputting the alignments in bedGraph format, they are resized from
@@ -346,11 +349,12 @@ accomplished using `samtools` in the following manner during alignment:
     will still lead to a compressed file.
 
 **\--bed**
-:   Output a Gzipped BED6 file of the alignments passing all filters within
-    target regions. The name field contains the read name, with an additional
-    "/1" or "/2" appended to the first and second mates of PE reads. Alignments
-    are printed in the same order they are present in the BAM, thus they can
-    be assumed to be coordinate sorted.
+:   Output a BGZF-compressed BED6 file of the alignments passing all filters
+    within target regions. The file is gzip-readable and `tabix`-indexable
+    (`tabix -s 1 -b 2 -e 3 sample.bed.gz`). The name field contains the read
+    name, with an additional "/1" or "/2" appended to the first and second
+    mates of PE reads. Alignments are printed in the same order they are
+    present in the BAM, thus they can be assumed to be coordinate sorted.
 
 **\--bed-ins**
 :   Modify the BED output to instead print out the exact insertion coordinates
@@ -402,7 +406,8 @@ accomplished using `samtools` in the following manner during alignment:
 
 **\--call-peaks**
 :   Call peaks from each sample using a MACS3-style, no-control algorithm, and
-    write them to a Gzipped ENCODE narrowPeak file (`<sample>.narrowPeak.gz`).
+    write them to a BGZF-compressed ENCODE narrowPeak file
+    (`<sample>.narrowPeak.gz`; gzip-readable, `tabix -p bed`-indexable).
     Peaks are called per sample (one peak set per input BAM). A Tn5-insertion
     pileup is built with a fixed extension window, a local Poisson background
     (lambda) is estimated from the genome-wide insertion rate and an `llocal`
@@ -472,9 +477,9 @@ accomplished using `samtools` in the following manner during alignment:
     independently.
 
 **\--peaks-qscore**
-:   In addition to the narrowPeak file, write a Gzipped bedGraph of the
-    -log10(q-value) signal over the enriched regions
-    (`<sample>.qscore.bedGraph.gz`). The track contains only positions whose
+:   In addition to the narrowPeak file, write a BGZF-compressed bedGraph of
+    the -log10(q-value) signal over the enriched regions
+    (`<sample>.qscore.bedGraph.gz`; gzip-readable, tabix-indexable). The track contains only positions whose
     q-value clears the FDR floor (sub-threshold positions are omitted). The
     Poisson upper tail is evaluated in log space when the linear-space
     result would underflow (true for p-values below ~1e-308, in very strong

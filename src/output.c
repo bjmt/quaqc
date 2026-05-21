@@ -27,6 +27,7 @@
 #include <errno.h>
 #include <inttypes.h>
 #include "htslib/sam.h"
+#include "htslib/bgzf.h"
 #include "quaqc.h"
 #include "zlib.h"
 #include "hash.h"
@@ -148,14 +149,14 @@ init_filtered_bam_fail:
 
 // --bedGraph ----------------------------------------------------------------------
 
-gzFile init_bedGraph_f(const char *fn, const params_t *params) {
+BGZF *init_bedGraph_f(const char *fn, const params_t *params) {
   char *bg_fn = make_new_fn(fn, params->bg_dir, params->bg_ext, true);
   if (check_if_matching_fn(fn, bg_fn)) {
     error(params->qerr, "bedGraph file cannot have an identical path as input '%s'.", fn);
     free(bg_fn);
     return NULL;
   }
-  gzFile bg = gzopen(bg_fn, "wb");
+  BGZF *bg = bgzf_open(bg_fn, "w");
   if (bg == NULL) {
     error(params->qerr, "Cannot create bedGraph file '%s': %s", bg_fn, strerror(errno));
     free(bg_fn);
@@ -167,14 +168,14 @@ gzFile init_bedGraph_f(const char *fn, const params_t *params) {
 
 // --bed ----------------------------------------------------------------------
 
-gzFile init_bed_f(const char *fn, const params_t *params) {
+BGZF *init_bed_f(const char *fn, const params_t *params) {
   char *bed_fn = make_new_fn(fn, params->bed_dir, params->bed_ext, true);
   if (check_if_matching_fn(fn, bed_fn)) {
     error(params->qerr, "bed file cannot have an identical path as input '%s'.", fn);
     free(bed_fn);
     return NULL;
   }
-  gzFile bed = gzopen(bed_fn, "wb");
+  BGZF *bed = bgzf_open(bed_fn, "w");
   if (bed == NULL) {
     error(params->qerr, "Cannot create bed file '%s': %s", bed_fn, strerror(errno));
     free(bed_fn);
@@ -186,14 +187,14 @@ gzFile init_bed_f(const char *fn, const params_t *params) {
 
 // --call-peaks ----------------------------------------------------------------------
 
-gzFile init_peaks_f(const char *fn, const params_t *params) {
+BGZF *init_peaks_f(const char *fn, const params_t *params) {
   char *pk_fn = make_new_fn(fn, params->peaks_dir, params->peaks_ext, true);
   if (check_if_matching_fn(fn, pk_fn)) {
     error(params->qerr, "narrowPeak file cannot have an identical path as input '%s'.", fn);
     free(pk_fn);
     return NULL;
   }
-  gzFile pk = gzopen(pk_fn, "wb");
+  BGZF *pk = bgzf_open(pk_fn, "w");
   if (pk == NULL) {
     error(params->qerr, "Cannot create narrowPeak file '%s': %s", pk_fn, strerror(errno));
     free(pk_fn);
@@ -203,14 +204,14 @@ gzFile init_peaks_f(const char *fn, const params_t *params) {
   return pk;
 }
 
-gzFile init_qscore_f(const char *fn, const params_t *params) {
+BGZF *init_qscore_f(const char *fn, const params_t *params) {
   char *qs_fn = make_new_fn(fn, params->peaks_dir, params->qscore_ext, true);
   if (check_if_matching_fn(fn, qs_fn)) {
     error(params->qerr, "qscore file cannot have an identical path as input '%s'.", fn);
     free(qs_fn);
     return NULL;
   }
-  gzFile qs = gzopen(qs_fn, "wb");
+  BGZF *qs = bgzf_open(qs_fn, "w");
   if (qs == NULL) {
     error(params->qerr, "Cannot create qscore file '%s': %s", qs_fn, strerror(errno));
     free(qs_fn);

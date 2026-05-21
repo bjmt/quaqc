@@ -1,5 +1,27 @@
 2026-05-21  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
 
+* bgzio.h (new): Thin bgzf_printf/bgzf_puts/bgzf_putc helpers over
+  htslib's bgzf_write (vsnprintf into a 1024-byte stack buffer with heap
+  fallback). htslib does not provide a printf-style bgzf API.
+* output.{c,h}, depth.{c,h}, peaks.c, bam.c: Switch the four gzipped
+  genomic-interval outputs (bedGraph, BED, narrowPeak, qscore bedGraph)
+  from zlib gzFile / gzopen / gzprintf / gzclose to htslib BGZF /
+  bgzf_open / bgzf_printf / bgzf_close. Files keep their .gz extension
+  and remain readable by gzip(1)/zlib (BGZF is multi-member gzip), and
+  are now tabix-indexable. quant TSV (--quant) and JSON (--json) stay
+  on zlib (out of scope). quaqc.c's zlib include is unchanged: it is
+  still used by KSTREAM_INIT and gzopen for reading gzipped input BEDs.
+* doc/quaqc.1.md: Note the BGZF / tabix-indexable output format under
+  the bedGraph / BED / peak-calling option blocks.
+* peaks.c: RLE the --peaks-qscore bedGraph emitter -- merge consecutive
+  retained segments with identical qscore into one row (common at
+  BH-monotonicity clamps and where pileup+lambda are unchanged across a
+  breakpoint). On a real Arabidopsis ATAC sample: 1,303,960 -> 1,163,762
+  rows (~-11%); file size 10.5 -> 9.75 MB (~-7%). Matches the regular
+  --bedGraph emitter's semantics in depth.c.
+
+2026-05-21  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
+
 * peaks.c: Speed up --peaks-split. Add a trivial-peak bail-out (skip the
   splitter when peak length < 2*min_len; cannot yield two surviving
   subpeaks). Replace per-peak alloc()/free() with a split_scratch_t struct

@@ -43,7 +43,7 @@
 #include "bam.h"
 #include "output.h"
 #include "peaks.h"
-#include "zlib.h"
+#include "bgzio.h"
 
 #define PEAKS_MAX_LOG10  3000.0
 #define PEAKS_LN10       2.302585092994046   // ln(10), for nat->log10 conversion
@@ -375,7 +375,7 @@ static void sample_label(const char *fn, char *out, size_t outsz) {
 }
 
 // Forward declaration: emit a single peak (no sub-splitting).
-static void emit_peak(gzFile pk_f, bam_hdr_t *hdr, const int tid,
+static void emit_peak(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     const char *label, const seg_t *segs, const int64_t s,
     const int64_t chr_end, const hts_pos_t pbeg, const hts_pos_t pend,
     const hts_pos_t min_len, int64_t *n_peaks, int64_t *rip, int64_t *peak_bp);
@@ -388,7 +388,7 @@ static void emit_peak(gzFile pk_f, bam_hdr_t *hdr, const int tid,
 // Each resulting sub-range is then emitted through emit_peak (which still
 // applies the min_len floor independently per subpeak). split_prom <= 0
 // disables splitting entirely (original single-peak behaviour).
-static void emit_peak_split(gzFile pk_f, bam_hdr_t *hdr, const int tid,
+static void emit_peak_split(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     const char *label, const seg_t *segs, const int64_t s,
     const int64_t chr_end, const hts_pos_t pbeg, const hts_pos_t pend,
     const hts_pos_t min_len, const double split_prom, split_scratch_t *sc,
@@ -560,7 +560,7 @@ static void emit_peak_split(gzFile pk_f, bam_hdr_t *hdr, const int tid,
 // Drops peaks shorter than min_len. Summit/scores come from the highest-pileup
 // constituent segment; reads-in-peak counts insertions over fully-enclosed
 // segments (qualifying or bridged).
-static void emit_peak(gzFile pk_f, bam_hdr_t *hdr, const int tid,
+static void emit_peak(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     const char *label, const seg_t *segs, const int64_t s,
     const int64_t chr_end, const hts_pos_t pbeg, const hts_pos_t pend,
     const hts_pos_t min_len, int64_t *n_peaks, int64_t *rip, int64_t *peak_bp) {
@@ -582,7 +582,7 @@ static void emit_peak(gzFile pk_f, bam_hdr_t *hdr, const int tid,
   (*n_peaks)++;
   *rip += praw;
   *peak_bp += pend - pbeg;
-  gzprintf(pk_f,
+  bgzf_printf(pk_f,
       "%s\t%"PRId64"\t%"PRId64"\t%s_peak_%"PRId64"\t%d\t.\t%.5f\t%.5f\t%.5f\t%"PRId64"\n",
       hdr->target_name[tid], (int64_t) pbeg, (int64_t) pend, label, *n_peaks,
       score, fold, segs[best].pscore, segs[best].qscore,
@@ -662,8 +662,8 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
   }
 
   // Emit.
-  gzFile pk_f = init_peaks_f(bam->fn, params);
-  gzFile qs_f = params->peaks_qscore ? init_qscore_f(bam->fn, params) : NULL;
+  BGZF *pk_f = init_peaks_f(bam->fn, params);
+  BGZF *qs_f = params->peaks_qscore ? init_qscore_f(bam->fn, params) : NULL;
   char label[256];
   sample_label(bam->fn, label, sizeof(label));
 
@@ -683,11 +683,38 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
     while (chr_end < segs_n && segs[chr_end].tid == tid) chr_end++;
 
     if (qs_f != NULL) {
+      // Run-length encode adjacent retained segments that share the same
+      // qscore (common where BH monotonicity clamps consecutive pscores to
+      // an identical q, or where pileup+lambda are unchanged across a
+      // breakpoint). One row per maximal constant-qscore run, matching the
+      // semantics of the regular --bedGraph emitter in depth.c.
+      hts_pos_t run_beg = -1, run_end = -1;
+      double    run_q   = 0.0;
       for (int64_t k = s; k < chr_end; k++) {
-        if (segs[k].qscore <= 0.0) continue;   // ~q==0: not informative
-        gzprintf(qs_f, "%s\t%"PRId64"\t%"PRId64"\t%.5f\n",
-            hdr->target_name[tid], (int64_t) segs[k].beg,
-            (int64_t) segs[k].end, segs[k].qscore);
+        if (segs[k].qscore <= 0.0) {
+          if (run_beg >= 0) {
+            bgzf_printf(qs_f, "%s\t%"PRId64"\t%"PRId64"\t%.5f\n",
+                hdr->target_name[tid], (int64_t) run_beg,
+                (int64_t) run_end, run_q);
+            run_beg = -1;
+          }
+          continue;
+        }
+        if (run_beg < 0) {
+          run_beg = segs[k].beg; run_end = segs[k].end; run_q = segs[k].qscore;
+        } else if (segs[k].beg == run_end && segs[k].qscore == run_q) {
+          run_end = segs[k].end;
+        } else {
+          bgzf_printf(qs_f, "%s\t%"PRId64"\t%"PRId64"\t%.5f\n",
+              hdr->target_name[tid], (int64_t) run_beg,
+              (int64_t) run_end, run_q);
+          run_beg = segs[k].beg; run_end = segs[k].end; run_q = segs[k].qscore;
+        }
+      }
+      if (run_beg >= 0) {
+        bgzf_printf(qs_f, "%s\t%"PRId64"\t%"PRId64"\t%.5f\n",
+            hdr->target_name[tid], (int64_t) run_beg,
+            (int64_t) run_end, run_q);
       }
     }
 
@@ -716,9 +743,9 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
 
   scratch_free(&sc);
   free(segs);
-  if (pk_f != NULL && gzclose(pk_f) != Z_OK)
+  if (pk_f != NULL && bgzf_close(pk_f) < 0)
     warn("Failed to close narrowPeak file for '%s'.", bam->fn);
-  if (qs_f != NULL && gzclose(qs_f) != Z_OK)
+  if (qs_f != NULL && bgzf_close(qs_f) < 0)
     warn("Failed to close qscore file for '%s'.", bam->fn);
 
   results->peaks_called = n_peaks;
