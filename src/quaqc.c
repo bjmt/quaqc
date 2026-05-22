@@ -64,11 +64,11 @@ KSTREAM_INIT(gzFile, gzread, 8192)
 
 static int                sample_count        = 0;
 static int                sample_success      = 0;
-static int               *threads_ind;
-static int               *argv_ind;
+static int                next_sample_idx     = 0;
 static pthread_t         *threads;
 static pthread_mutex_t    json_lock           = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t    sample_success_lock = PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t    queue_lock          = PTHREAD_MUTEX_INITIALIZER;
 
 // Command line arguments ------------------------------------------------------------
 
@@ -716,75 +716,89 @@ static void destroy_results(results_t *results) {
 
 // main program loop ----------------------------------------------------------------------
 
-static void *quaqc_thread_handler(void *tind) {
-  for (int i = 0; i < sample_count; i++) {
-    if (*((int *) tind) == threads_ind[i]) {
-      char *sample = params->argv[argv_ind[i]];
+// Pop the next sample index from the shared work queue. Returns true and sets
+// *out when a sample was available, false once drained. Replaces the previous
+// static block-partition schedule so threads that finish early move on to the
+// next pending sample instead of idling.
+static bool pop_next_sample(int *out) {
+  pthread_mutex_lock(&queue_lock);
+  int i = next_sample_idx;
+  if (i < sample_count) next_sample_idx = i + 1;
+  pthread_mutex_unlock(&queue_lock);
+  if (i >= sample_count) return false;
+  *out = i;
+  return true;
+}
 
-      htsFile *bam = hts_open(sample, "r");
-      if (bam == NULL) {
-        error(params->qerr, "Failed to open file '%s'.", sample);
-        goto loop_end;
-      }
+static void *quaqc_thread_handler(void *tind_ptr) {
+  const int my_tid = *((int *) tind_ptr);
+  int i;
+  while (pop_next_sample(&i)) {
+    char *sample = params->argv[i + optind];
 
-      msg("Starting file: %s [thread#%d]\n", sample, *((int *) tind) + 1);
+    htsFile *bam = hts_open(sample, "r");
+    if (bam == NULL) {
+      error(params->qerr, "Failed to open file '%s'.", sample);
+      goto loop_end;
+    }
 
-      bam->idx = sam_index_load(bam, sample);
-      if (bam->idx == NULL) {
-        msg("Building missing index ...");
-        if (sam_index_build(sample, 0) < 0) {
-          error(params->qerr, "Failed to build index for file '%s'.", sample);
-          warn("Giving up on file '%s'.", sample);
-          goto loop_end;
-        }
-        bam->idx = sam_index_load(bam, sample);
-        msg("done.\n");
-      }
+    msg("Starting file: %s [thread#%d]\n", sample, my_tid + 1);
 
-      if (!bam) {
-        error(params->qerr, "Bad input for file '%s'.", sample);
+    bam->idx = sam_index_load(bam, sample);
+    if (bam->idx == NULL) {
+      msg("Building missing index ...");
+      if (sam_index_build(sample, 0) < 0) {
+        error(params->qerr, "Failed to build index for file '%s'.", sample);
         warn("Giving up on file '%s'.", sample);
         goto loop_end;
       }
+      bam->idx = sam_index_load(bam, sample);
+      msg("done.\n");
+    }
 
-      quaqc_run(bam, results[threads_ind[i]], params, quant, i);
+    if (!bam) {
+      error(params->qerr, "Bad input for file '%s'.", sample);
+      warn("Giving up on file '%s'.", sample);
+      goto loop_end;
+    }
 
-      if (!results[threads_ind[i]]->success) {
-        error(params->qerr, "Failed to run QC on file '%s'.", sample);
-        goto loop_end;
-      }
+    quaqc_run(bam, results[my_tid], params, quant, i);
 
-      if (!params->no_out && print_results(sample, results[threads_ind[i]], params)) {
-        error(params->qerr, "Failed to output QC results on file '%s'.", sample);
-        goto loop_end;
-      }
+    if (!results[my_tid]->success) {
+      error(params->qerr, "Failed to run QC on file '%s'.", sample);
+      goto loop_end;
+    }
 
-      pthread_mutex_lock(&sample_success_lock);
-      sample_success++;
-      pthread_mutex_unlock(&sample_success_lock);
+    if (!params->no_out && print_results(sample, results[my_tid], params)) {
+      error(params->qerr, "Failed to output QC results on file '%s'.", sample);
+      goto loop_end;
+    }
+
+    pthread_mutex_lock(&sample_success_lock);
+    sample_success++;
+    pthread_mutex_unlock(&sample_success_lock);
 
 loop_end:
 
-      if (params->json != NULL) {
-        pthread_mutex_lock(&json_lock);
-        if (results[threads_ind[i]]->success) {
-          if (append_json_result(sample, results[threads_ind[i]], params)) {
-            error(params->qerr, "Failed to write to JSON for sample '%s'", bam->fn);
-            // TODO: Should I give up on creating the JSON and set params->json = NULL? Or quit even if -c is set?
-          }
-        } else {
-          if (append_json_fail(sample)) {
-            error(params->qerr, "Failed to write to JSON for sample '%s'", bam->fn);
-          }
+    if (params->json != NULL) {
+      pthread_mutex_lock(&json_lock);
+      if (results[my_tid]->success) {
+        if (append_json_result(sample, results[my_tid], params)) {
+          error(params->qerr, "Failed to write to JSON for sample '%s'", bam->fn);
+          // TODO: Should I give up on creating the JSON and set params->json = NULL? Or quit even if -c is set?
         }
-        pthread_mutex_unlock(&json_lock);
+      } else {
+        if (append_json_fail(sample)) {
+          error(params->qerr, "Failed to write to JSON for sample '%s'", bam->fn);
+        }
       }
+      pthread_mutex_unlock(&json_lock);
+    }
 
-      reset_results(results[threads_ind[i]], params);
-      if (bam != NULL) hts_close(bam);
+    reset_results(results[my_tid], params);
+    if (bam != NULL) hts_close(bam);
 
-    } // END: if (*((int *) tind) == threads_ind[i])
-  } // END: for (int i = 0; i < sample_count; i++) 
+  } // END: while (pop_next_sample(&i))
   return NULL;
 }
 
@@ -1615,12 +1629,6 @@ static int quaqc_main(int argc, char *argv[]) {
 
   if (params->threads > sample_count) params->threads = sample_count;
   threads = alloc(sizeof(pthread_t) * params->threads);
-  threads_ind = alloc(sizeof(int) * sample_count);
-  argv_ind = alloc(sizeof(int) * sample_count);
-  for (int i = 0; i < sample_count; i++) {
-    threads_ind[i] = (float) i / sample_count * params->threads;
-    argv_ind[i] = i + optind;
-  }
 
   check_inputs(argv + optind, sample_count);
 
@@ -1671,8 +1679,6 @@ static int quaqc_main(int argc, char *argv[]) {
   free(results);
   destroy_params(params);
   free(threads);
-  free(threads_ind);
-  free(argv_ind);
   destroy_quant(quant);
 
   return EXIT_SUCCESS;
