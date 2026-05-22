@@ -1,6 +1,22 @@
 UNRELEASED
 ----------
 
+* Threaded multi-sample runs (`-j N` with N>=2 samples) now use a dynamic
+  work queue: each worker pops the next pending sample as soon as it
+  finishes the previous one, instead of being statically assigned a slice
+  of samples at startup. With unevenly-sized BAMs (the common case), this
+  prevents threads from going idle while another still has work to do.
+  Single-sample wall-clock and per-sample output content are unchanged.
+
+* Fixed a thread-safety bug in the report-file naming logic that, at -j>=2
+  with samples finishing close together, could produce report files with
+  the .bam extension not stripped (e.g. `sample.bam.qc.txt` instead of
+  `sample.qc.txt`) or silently overwrite another sample's report. quaqc
+  no longer calls basename(3)/dirname(3) on the output-naming path: POSIX
+  permits both to return pointers to internal static storage that
+  concurrent threads can clobber. On a stress test of 8 samples at -j 4
+  the bug fired ~20% of runs before the fix and 0% after.
+
 * The gzipped genomic-interval outputs -- bedGraph (--bedGraph), BED (--bed),
   narrowPeak and qscore bedGraph (--call-peaks / --peaks-qscore) -- are now
   written as BGZF (block-gzip) via htslib instead of plain gzip. The files
@@ -66,10 +82,9 @@ UNRELEASED
   real Arabidopsis ATAC-seq sample (identical filtered insertion input, same
   effective genome size given to both) at the shared default q<=0.05, the
   calls agree closely (base-pair Jaccard ~0.86-0.88, large majority of peaks
-  reciprocally overlapping). An optional --peaks-slocal term is available but
-  off by default, since MACS3's own no-control path omits it (PeakDetect.py:
-  "slocal and d-size local bias are not calculated") and enabling it lowers
-  MACS3 concordance.
+  reciprocally overlapping). quaqc follows MACS3's no-control background
+  (PeakDetect.py: "slocal and d-size local bias are not calculated"; the
+  local lambda is max(genome rate, llocal density) only).
 
 * Fixed the "Number of TSSs" percentage in the text report and JSON output
   sometimes exceeding 100% when TSS windows overlap after expansion.

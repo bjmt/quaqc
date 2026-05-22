@@ -1,5 +1,33 @@
 2026-05-22  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
 
+* quaqc.c: Replace the static block-partition per-sample schedule with a
+  dynamic work queue. The previous dispatch precomputed thread-to-sample
+  assignments via (float)i/sample_count*params->threads at startup;
+  threads that finished their assigned slice early went idle for the
+  rest of the run. Now each worker pops the next pending sample from
+  next_sample_idx (guarded by queue_lock) as soon as it finishes the
+  previous one. Single-sample wall-clock unchanged. Multi-sample
+  per-sample text reports byte-identical between -j 1 and -j 4 outside
+  the 11-line timestamped header.
+* output.c, quaqc.c: Fix a thread-safety race in make_new_fn that the
+  work queue exposed (and was also reproducible on the previous
+  schedule, just less often). basename(3) and dirname(3) are POSIX-
+  permitted to return pointers to internal static storage; on macOS
+  they do. Concurrent calls clobbered each other, producing report
+  filenames with the .bam extension not stripped (e.g. sample.bam.txt)
+  or truncated extensions, and silently overwriting another sample's
+  report. Replace both with a hand-rolled strrchr-based splitter using
+  strcasecmp for case-insensitive .bam/.cram trim. The single
+  basename(3) call in quaqc.c (quant pretty-names) gets the same fix
+  for hygiene. Drop <libgen.h> from both files; remove now-unused
+  lower() helper in output.c. 8-sample / -j 4 stress: 30/30 clean
+  post-fix vs 24/30 pre-fix; ASAN/UBSAN 10/10 clean.
+* NEWS: Document both threading items and drop the --peaks-slocal
+  optional-knob sentence from the existing --call-peaks entry (the
+  option no longer exists).
+
+2026-05-22  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
+
 * quaqc.{c,h}, peaks.c: Remove --peaks-slocal entirely. The option was
   already off by default (MACS3's no-control path omits the slocal term),
   and enabling it reduced agreement with macs3 callpeak. Drop the CLI
