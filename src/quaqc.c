@@ -43,7 +43,6 @@
 #include <getopt.h>
 #include <locale.h>
 #include <time.h>
-#include <libgen.h>
 #include <sys/resource.h>
 #include <sys/stat.h>
 #include <pthread.h>
@@ -1471,7 +1470,11 @@ static int quaqc_main(int argc, char *argv[]) {
     quant = init_quant(sample_count);
     for (int i = 0; i < sample_count; i++) {
       if (params->quant_pn) {
-        quant->file_names[i] = strdup(basename(argv[optind + i]));
+        // Hand-rolled basename: skip the dependency on libgen.h's basename(3),
+        // which may return a pointer into internal static storage.
+        const char *_arg   = argv[optind + i];
+        const char *_slash = strrchr(_arg, '/');
+        quant->file_names[i] = strdup(_slash ? _slash + 1 : _arg);
         if (strlen(quant->file_names[i]) > 3 && strcmp(quant->file_names[i] + (strlen(quant->file_names[i]) - 4), ".bam") == 0) {
           quant->file_names[i][strlen(quant->file_names[i]) - 4] = 0;
         }

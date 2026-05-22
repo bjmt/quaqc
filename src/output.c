@@ -21,7 +21,7 @@
 
 #include <stdlib.h>
 #include <string.h>
-#include <libgen.h>
+#include <strings.h>
 #include <time.h>
 #include <ctype.h>
 #include <errno.h>
@@ -54,14 +54,6 @@ static char *paste_strings(char *strs[], int size) {
   return out;
 }
 
-static char *lower(const char *str) {
-  char *lwr = alloc(strlen(str) + 1);
-  for (int i = 0; i < strlen(str); i++) {
-    lwr[i] = tolower(str[i]);
-  }
-  return lwr;
-}
-
 static bool check_if_matching_fn(const char *old, const char *new) {
   bool answer = false;
   char *old_real = realpath(old, NULL);
@@ -74,38 +66,55 @@ static bool check_if_matching_fn(const char *old, const char *new) {
   return answer;
 }
 
+// Build a new filename from an input path, optionally overriding the
+// directory, optionally stripping a trailing .bam/.cram (case-insensitive),
+// and appending new_ext. Hand-rolled splitter rather than basename(3) /
+// dirname(3): on macOS (and POSIX-permissibly on glibc too) those functions
+// may return pointers to internal static storage that concurrent threads
+// clobber, which manifested as garbled / colliding output filenames when
+// multiple workers landed in print_results at once.
 static char *make_new_fn(const char *old_fn, char *new_dir, char *new_ext, const bool strip) {
-  char *old_fn1 = strdup(old_fn), *old_fn2 = strdup(old_fn);
-  char *base_fn = basename(old_fn1);
-  if (strip) {
-    int bnlen = strlen(base_fn);
-    char *ext_lwr = NULL;
-    if (bnlen > 4) {
-      ext_lwr = lower(base_fn + bnlen - 5);
-      if (strcmp(ext_lwr, ".cram") == 0) {
-        base_fn[bnlen - 5] = '\0';
-      } else {
-        free(ext_lwr);
-        ext_lwr = NULL;
-      }
-    }
-    if (ext_lwr == NULL && bnlen > 3) {
-      ext_lwr = lower(base_fn + bnlen - 4);
-      if (strcmp(ext_lwr, ".bam") == 0) base_fn[bnlen - 4] = '\0';
-    }
-    if (ext_lwr != NULL) free(ext_lwr);
+  // Split off the basename at the last '/'.
+  const char *slash = strrchr(old_fn, '/');
+  const char *base  = slash ? slash + 1 : old_fn;
+
+  // Pick the directory component. Mirrors dirname(3)'s output for the inputs
+  // quaqc actually sees: relative names ("file.bam") and rooted paths
+  // ("/a/b/file.bam"); a leading-only slash ("/file.bam") collapses to "/".
+  const char *dir;
+  size_t      dir_len;
+  if (new_dir != NULL) {
+    dir = new_dir;
+    dir_len = strlen(new_dir);
+  } else if (slash == NULL) {
+    dir = ".";
+    dir_len = 1;
+  } else if (slash == old_fn) {
+    dir = "/";
+    dir_len = 1;
+  } else {
+    dir = old_fn;
+    dir_len = (size_t) (slash - old_fn);
   }
-  char *dir_fn = new_dir != NULL ? new_dir : dirname(old_fn2);
-  int new_fn_len = strlen(dir_fn) + 1 + strlen(base_fn) + strlen(new_ext) + 1;
-  char *new_fn = alloc(new_fn_len + 1);
-  strncpy(new_fn, dir_fn, new_fn_len - 1);
-  new_fn[strlen(dir_fn)] = '/';
-  new_fn_len -= strlen(dir_fn);
-  strncpy(new_fn + strlen(dir_fn) + 1, base_fn, new_fn_len - 1);
-  new_fn_len -= strlen(base_fn);
-  strncpy(new_fn + strlen(dir_fn) + 1 + strlen(base_fn), new_ext, new_fn_len - 1);
-  free(old_fn1);
-  free(old_fn2);
+
+  // Trim .bam / .cram suffix (case-insensitive) when stripping is requested.
+  size_t base_len = strlen(base);
+  if (strip) {
+    if (base_len > 5 && strcasecmp(base + base_len - 5, ".cram") == 0) {
+      base_len -= 5;
+    } else if (base_len > 4 && strcasecmp(base + base_len - 4, ".bam") == 0) {
+      base_len -= 4;
+    }
+  }
+
+  size_t ext_len = strlen(new_ext);
+  size_t total   = dir_len + 1 + base_len + ext_len + 1;  // dir/'/'/base/ext/NUL
+  char  *new_fn  = alloc(total);
+  memcpy(new_fn, dir, dir_len);
+  new_fn[dir_len] = '/';
+  memcpy(new_fn + dir_len + 1, base, base_len);
+  memcpy(new_fn + dir_len + 1 + base_len, new_ext, ext_len);
+  new_fn[dir_len + 1 + base_len + ext_len] = '\0';
   return new_fn;
 }
 
