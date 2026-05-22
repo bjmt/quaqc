@@ -432,18 +432,11 @@ accomplished using `samtools` in the following manner during alignment:
 :   Size of the window each Tn5 insertion site is extended to when building the
     pileup, centred on the (Tn5-corrected) insertion. Default: 150.
 
-**\--peaks-slocal**=*INT*
-:   Size of an additional, smaller local window used to estimate the local
-    Poisson background (the local lambda becomes the max of the genome-wide
-    rate and the llocal and slocal densities). **Off by default**: MACS3's
-    no-control algorithm deliberately omits the slocal term, and enabling it
-    makes quaqc more conservative and *less* concordant with `macs3 callpeak`
-    for this insertion model. Provided as an optional stringency knob (a
-    typical MACS-style value would be 1000).
-
 **\--peaks-llocal**=*INT*
 :   Size of the large local window used to estimate the local Poisson
-    background. Default: 10000.
+    background. Default: 10000. (quaqc follows MACS3's no-control path, which
+    uses the genome-wide rate and the llocal window only and omits the
+    smaller slocal term.)
 
 **\--peaks-qval**=*NUM*
 :   The q-value (FDR) cutoff for calling a peak. Default: 0.05 (same as

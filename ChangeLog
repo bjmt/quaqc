@@ -1,3 +1,13 @@
+2026-05-22  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
+
+* quaqc.{c,h}, peaks.c: Remove --peaks-slocal entirely. The option was
+  already off by default (MACS3's no-control path omits the slocal term),
+  and enabling it reduced agreement with macs3 callpeak. Drop the CLI
+  flag, the DEFAULT_PEAKS_SLOCAL constant, the peaks_slocal params field,
+  and the sev breakpoint sweep in process_chrom (local lambda is now just
+  max(genome_bg, llocal_density)).
+* doc/quaqc.1.md, README.md, CLAUDE.md: Drop --peaks-slocal references.
+
 2026-05-21  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
 
 * bgzio.h (new): Thin bgzf_printf/bgzf_puts/bgzf_putc helpers over

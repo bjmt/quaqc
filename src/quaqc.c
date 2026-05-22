@@ -143,7 +143,6 @@ enum opts_enum {
   TN5_REV,
   CALL_PEAKS,
   PEAKS_EXTSIZE,
-  PEAKS_SLOCAL,
   PEAKS_LLOCAL,
   PEAKS_QVAL,
   PEAKS_GSIZE,
@@ -215,7 +214,6 @@ static struct option opts_long[] = {
   { "quant-pn",      no_argument,       0, QUANT_PN      },
   { "call-peaks",    no_argument,       0, CALL_PEAKS    },
   { "peaks-extsize", required_argument, 0, PEAKS_EXTSIZE },
-  { "peaks-slocal",  required_argument, 0, PEAKS_SLOCAL  },
   { "peaks-llocal",  required_argument, 0, PEAKS_LLOCAL  },
   { "peaks-qval",    required_argument, 0, PEAKS_QVAL    },
   { "peaks-gsize",   required_argument, 0, PEAKS_GSIZE   },
@@ -335,8 +333,6 @@ static void help(void) {
     "     --call-peaks           Call peaks and write <sample>.narrowPeak.gz.\n"
     "                            Without --peaks, the called peaks also set FRiP.\n"
     "     --peaks-extsize  INT   Tn5 insertion extension window. [%d]\n"
-    "     --peaks-slocal   INT   Small local lambda window (off by default;\n"
-    "                            MACS3's no-control mode omits it). E.g. %d.\n"
     "     --peaks-llocal   INT   Large local lambda window size. [%d]\n"
     "     --peaks-qval     NUM   q-value (FDR) cutoff. [%g]\n"
     "     --peaks-gsize    NUM   Effective genome size for lambda/FDR.\n"
@@ -370,7 +366,7 @@ static void help(void) {
     , DEFAULT_OUT_EXT, DEFAULT_BAM_EXT, DEFAULT_BG_QLEN, TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT, DEFAULT_BG_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT, DEFAULT_BED_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT
-    , DEFAULT_PEAKS_EXTSIZE, DEFAULT_PEAKS_SLOCAL, DEFAULT_PEAKS_LLOCAL
+    , DEFAULT_PEAKS_EXTSIZE, DEFAULT_PEAKS_LLOCAL
     , DEFAULT_PEAKS_QVAL, DEFAULT_PEAKS_MAX_GAP
     , DEFAULT_PEAKS_EXT, DEFAULT_QSCORE_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT
@@ -1275,15 +1271,6 @@ static int quaqc_main(int argc, char *argv[]) {
           quit("--peaks-extsize must be a positive integer.");
         }
         break;
-      case PEAKS_SLOCAL:
-        if (params->peaks_slocal != 0) {
-          quit("--peaks-slocal has already been set.");
-        }
-        params->peaks_slocal = parse_num(optarg);
-        if (params->peaks_slocal < 1) {
-          quit("--peaks-slocal must be a positive integer.");
-        }
-        break;
       case PEAKS_LLOCAL:
         if (params->peaks_llocal != 0) {
           quit("--peaks-llocal has already been set.");
@@ -1617,8 +1604,6 @@ static int quaqc_main(int argc, char *argv[]) {
   if (params->peaks_ext == NULL) params->peaks_ext = DEFAULT_PEAKS_EXT;
   if (params->qscore_ext == NULL) params->qscore_ext = DEFAULT_QSCORE_EXT;
   if (params->peaks_extsize == 0) params->peaks_extsize = DEFAULT_PEAKS_EXTSIZE;
-  // peaks_slocal stays 0 (disabled) unless the user sets it: MACS3's no-control
-  // path omits slocal, and enabling it reduces MACS3 agreement for this model.
   if (params->peaks_llocal == 0) params->peaks_llocal = DEFAULT_PEAKS_LLOCAL;
   if (params->peaks_qval == 0.0) params->peaks_qval = DEFAULT_PEAKS_QVAL;
 

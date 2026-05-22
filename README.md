@@ -119,9 +119,8 @@ insertion set to both tools and giving them the same effective genome size —
 the calls agree closely with `macs3 callpeak` at the shared default `q ≤ 0.05`
 (base-pair Jaccard ≈ 0.86–0.88, with the large majority of peaks reciprocally
 overlapping). quaqc follows MACS3's no-control background (genome-wide rate plus
-the large `--peaks-llocal` window). A smaller `--peaks-slocal` window is
-available as an optional stringency knob but is off by default, since MACS3's
-no-control mode also omits it.
+the large `--peaks-llocal` window), and like MACS3's no-control mode it does
+not use a smaller slocal window.
 
 ### Creating insertion BED files for use by MACS2/3
 

@@ -263,12 +263,9 @@ static void process_chrom(htsFile *bam, bam_hdr_t *hdr, const int tid,
   const hts_pos_t hext = ext / 2;
   const hts_pos_t L    = params->peaks_llocal;
   const hts_pos_t hL   = L / 2;
-  const hts_pos_t S    = params->peaks_slocal;
-  const hts_pos_t hS   = S / 2;
 
   ev_t *pev = NULL; int64_t n_pev = 0, m_pev = 0;   // extension-window pileup
   ev_t *lev = NULL; int64_t n_lev = 0, m_lev = 0;   // llocal-window cut density
-  ev_t *sev = NULL; int64_t n_sev = 0, m_sev = 0;   // slocal-window cut density
   hts_pos_t *cuts = NULL; int64_t n_cuts = 0, m_cuts = 0;
 
   bam1_t *aln = bam_init1();
@@ -287,59 +284,40 @@ static void process_chrom(htsFile *bam, bam_hdr_t *hdr, const int tid,
     ev_t la = { ls, +1 }, lb = { le, -1 };
     ARR_PUSH(lev, n_lev, m_lev, la);
     ARR_PUSH(lev, n_lev, m_lev, lb);
-    if (S > 0) {                       // slocal is opt-in (see note below)
-      hts_pos_t ss = c - hS; if (ss < 0) ss = 0;
-      hts_pos_t se = c + hS; if (se > seqlen) se = seqlen;
-      ev_t saa = { ss, +1 }, sbb = { se, -1 };
-      ARR_PUSH(sev, n_sev, m_sev, saa);
-      ARR_PUSH(sev, n_sev, m_sev, sbb);
-    }
     ARR_PUSH(cuts, n_cuts, m_cuts, c);
   }
   bam_destroy1(aln);
   sam_itr_destroy(itr);
 
-  if (n_cuts == 0) { free(pev); free(lev); free(sev); free(cuts); return; }
+  if (n_cuts == 0) { free(pev); free(lev); free(cuts); return; }
 
   qsort(pev, n_pev, sizeof(ev_t), cmp_ev);
   qsort(lev, n_lev, sizeof(ev_t), cmp_ev);
-  qsort(sev, n_sev, sizeof(ev_t), cmp_ev);
   qsort(cuts, n_cuts, sizeof(hts_pos_t), cmp_pos);
 
-  // Sweep the union of the pileup-, llocal- and slocal-window breakpoints.
-  // Within each [a, b) segment the extension pileup and both local cut counts
-  // are constant, so the Poisson score is constant too. The local lambda is
-  // the max of the genome-wide rate and the local densities.
-  //
-  // NOTE: MACS3's no-control path deliberately omits the slocal term (see
-  // MACS3 PeakDetect.py __call_peaks_wo_control: "slocal and d-size local bias
-  // are not calculated"; it uses llocal only). quaqc matches that by default
-  // (slocal disabled), which empirically gives the best MACS3 agreement. The
-  // optional --peaks-slocal adds the sharper window back as a stringency knob
-  // (sev is empty unless the user enables it).
-  int64_t i = 0, j = 0, k = 0;
-  int64_t pile = 0, winc_l = 0, winc_s = 0;
+  // Sweep the union of the pileup- and llocal-window breakpoints. Within each
+  // [a, b) segment the extension pileup and the local cut count are constant,
+  // so the Poisson score is constant too. The local lambda is the max of the
+  // genome-wide rate and the llocal density. This matches MACS3's no-control
+  // path (PeakDetect.py __call_peaks_wo_control: "slocal and d-size local bias
+  // are not calculated"; it uses llocal only).
+  int64_t i = 0, j = 0;
+  int64_t pile = 0, winc_l = 0;
   hts_pos_t a = 0;
-  while (i < n_pev || j < n_lev || k < n_sev) {
+  while (i < n_pev || j < n_lev) {
     hts_pos_t b = -1;
     if (i < n_pev) b = pev[i].pos;
     if (j < n_lev && (b < 0 || lev[j].pos < b)) b = lev[j].pos;
-    if (k < n_sev && (b < 0 || sev[k].pos < b)) b = sev[k].pos;
 
     if (b > a && pile > 0) {
-      // Scale each local cut density to the extension-window unit, clamped to
-      // the in-bounds window size, and take the strongest background.
+      // Scale the llocal cut density to the extension-window unit, clamped
+      // to the in-bounds window size, and take the strongest background.
       double lambda = lambda_bg;
       hts_pos_t llo = a - hL; if (llo < 0) llo = 0;
       hts_pos_t lhi = a + hL; if (lhi > seqlen) lhi = seqlen;
       double lsize = (double) (lhi - llo); if (lsize < 1.0) lsize = 1.0;
       double lam_l = (double) winc_l * (double) ext / lsize;
       if (lam_l > lambda) lambda = lam_l;
-      hts_pos_t slo = a - hS; if (slo < 0) slo = 0;
-      hts_pos_t shi = a + hS; if (shi > seqlen) shi = seqlen;
-      double ssize = (double) (shi - slo); if (ssize < 1.0) ssize = 1.0;
-      double lam_s = (double) winc_s * (double) ext / ssize;
-      if (lam_s > lambda) lambda = lam_s;
       double ps = poisson_log10p(pile, lambda);
       if (ps >= p_floor) {
         seg_t sg;
@@ -353,11 +331,10 @@ static void process_chrom(htsFile *bam, bam_hdr_t *hdr, const int tid,
     // advance all events sharing position b
     while (i < n_pev && pev[i].pos == b) pile   += pev[i++].delta;
     while (j < n_lev && lev[j].pos == b) winc_l += lev[j++].delta;
-    while (k < n_sev && sev[k].pos == b) winc_s += sev[k++].delta;
     a = b;
   }
 
-  free(pev); free(lev); free(sev); free(cuts);
+  free(pev); free(lev); free(cuts);
 }
 
 // --- narrowPeak emission ---------------------------------------------------------

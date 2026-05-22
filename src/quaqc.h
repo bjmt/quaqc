@@ -42,7 +42,6 @@
 #define DEFAULT_THREADS                1
 
 #define DEFAULT_PEAKS_EXTSIZE        150
-#define DEFAULT_PEAKS_SLOCAL        1000
 #define DEFAULT_PEAKS_LLOCAL       10000
 #define DEFAULT_PEAKS_QVAL          0.05
 #define DEFAULT_PEAKS_MAX_GAP          1
@@ -126,7 +125,7 @@ typedef struct params_t {
   // peaks_gsize > 0 overrides the default effective nuclear genome size.
   // peaks_split_prom > 0 enables topographic-prominence subpeak splitting.
   bool call_peaks, peaks_qscore;
-  int peaks_extsize, peaks_slocal, peaks_llocal, peaks_min_len, peaks_max_gap;
+  int peaks_extsize, peaks_llocal, peaks_min_len, peaks_max_gap;
   int64_t peaks_gsize;
   double peaks_qval, peaks_split_prom;
   uint8_t mapq;
