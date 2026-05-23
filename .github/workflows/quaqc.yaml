@@ -37,3 +37,20 @@ jobs:
       - name: full test suite
         run: bash test_suite.sh
         working-directory: test
+  ubuntu-sanitizers:
+    runs-on: ubuntu-latest
+    if: contains(github.event.head_commit.message, 'build_me')
+    steps:
+      - name: clone
+        uses: actions/checkout@v4
+      - name: install samtools
+        run: sudo apt-get update && sudo apt-get install -y samtools
+      - name: build bundled libs (release)
+        run: make libz libhts
+      - name: build quaqc with ASAN+UBSAN
+        run: make debug
+      - name: smoke test
+        run: make test
+      - name: full test suite
+        run: bash test_suite.sh
+        working-directory: test
