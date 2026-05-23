@@ -584,10 +584,10 @@ static void destroy_params(params_t *params) {
     free(params->argv[i]);
   }
   free(params->argv);
-  free(params->peaks);
-  free(params->tss);
-  free(params->blist);
-  free(params->tlist);
+  bed_destroy(params->peaks);
+  bed_destroy(params->tss);
+  bed_destroy(params->blist);
+  bed_destroy(params->tlist);
   str_hash_destroy(params->mito);           // v
   str_hash_destroy(params->pltd);           // -> Keys owned by argv
   str_hash_destroy(params->tseqs);          // ^
