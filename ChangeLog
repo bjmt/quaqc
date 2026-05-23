@@ -1,3 +1,27 @@
+2026-05-23  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
+
+* .github/workflows/quaqc.yaml: Wire matrix.cc into the Ubuntu job's
+  env so the [gcc, clang] cells actually use different compilers; the
+  matrix was declared but never exported, so both cells built with
+  whichever 'cc' resolved to on the runner. Install samtools (brew on
+  macOS, apt on Ubuntu) and add a "full test suite" step on every job
+  that runs test/test_suite.sh -- the comprehensive 53-test suite,
+  previously local-only because nothing in CI invoked it and the
+  runners did not preinstall samtools. Add a new ubuntu-sanitizers
+  job that builds the bundled libs in release, quaqc itself via
+  `make debug` (-fsanitize=address,undefined), and runs both the
+  smoke test and the full suite against the sanitized binary.
+* src/quaqc.c (destroy_params): Replace bare free() on the four
+  BED-index pointers (peaks, tss, blist, tlist) with bed_destroy().
+  Each index is a reghash_t that owns per-chrom interval arrays, idx
+  arrays, and strdup'd chrom names; plain free() only released the
+  top-level hash struct, so every populated BED filter leaked its
+  inner contents at exit. bed_destroy() iterates the khash freeing
+  the nested fields before kh_destroy, and is NULL-safe so paths
+  that never populated a given filter remain correct. Surfaced by
+  the new sanitizers CI job on its first run: 13170 byte(s) leaked
+  in 18 allocations per smoke-test invocation pre-fix, 0 post-fix.
+
 2026-05-22  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
 
 * quaqc.c: Replace the static block-partition per-sample schedule with a
