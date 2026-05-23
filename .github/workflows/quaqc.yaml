@@ -8,10 +8,15 @@ jobs:
     steps:
       - name: clone
         uses: actions/checkout@v4
+      - name: install samtools
+        run: brew install samtools
       - name: build
         run: make release-full
-      - name: test
+      - name: smoke test
         run: make test
+      - name: full test suite
+        run: bash test_suite.sh
+        working-directory: test
   ubuntu:
     strategy:
       matrix:
@@ -23,7 +28,12 @@ jobs:
     steps:
       - name: clone
         uses: actions/checkout@v4
+      - name: install samtools
+        run: sudo apt-get update && sudo apt-get install -y samtools
       - name: build
         run: make release-full
-      - name: test
+      - name: smoke test
         run: make test
+      - name: full test suite
+        run: bash test_suite.sh
+        working-directory: test
