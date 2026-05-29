@@ -72,55 +72,61 @@ Tremblay, B.J.M. and Qüesta, J.I. (2024). quaqc: efficient and quick ATAC-seq q
 
 ## Testing
 
-Two test suites are included in `test/`.
+There are two test suites included in `test/`.
 
-**Golden output test** (`make test`): runs quaqc on `test/reads.bam` and diffs the
-output against the committed reference report `test/reads.quaqc.txt`. No additional
-dependencies are required beyond quaqc itself. When making intentional changes to
-the output format or statistics, regenerate the reference by replacing
-`reads.quaqc.txt` with the new output.
+The first (`make test`) simply runs quaqc on `test/reads.bam` and diffs the
+output against the committed reference report `test/reads.quaqc.txt`. Nothing
+beyond quaqc itself is needed to run it. If you have made intentional changes
+to the output format or the statistics, you can regenerate the reference by
+replacing `reads.quaqc.txt` with the new output.
 
-**Comprehensive test suite** (`bash test/test_suite.sh`): constructs small BAMs
-from scratch and verifies specific behaviours, including regression tests for all
-known bug fixes. Requires:
+The second (`bash test/test_suite.sh`) is a more comprehensive suite which
+builds small BAMs from scratch and checks specific behaviours, including
+regression tests for all of the bug fixes so far. It does need a couple of
+extra things to be available:
 
-- `samtools` (for BAM creation and indexing)
-- `python3` (standard library only; for JSON parsing)
+- `samtools` (for creating and indexing the BAMs)
+- `python3` (only the standard library, for parsing the JSON output)
 
 ## Additional use cases
 
 ### Calling peaks directly (no control needed)
 
-quaqc can call peaks itself during a QC run, with no input/control sample, using
-a MACS3-style algorithm. Add the `--call-peaks` flag and quaqc writes an ENCODE
-narrowPeak file per sample:
+Normally peak calling is left to a dedicated tool such as MACS3, but for
+convenience quaqc can also call peaks itself during a QC run, without needing
+an input/control sample, using a MACS3-style algorithm. Simply add the
+`--call-peaks` flag and quaqc will write an ENCODE narrowPeak file per sample:
 
 ```sh
 quaqc -v --call-peaks Sample.bam
 # -> Sample.narrowPeak.gz
 ```
 
-A Tn5-insertion pileup is extended by `--peaks-extsize` (default 150 bp), a
-local Poisson background is estimated from the genome-wide insertion rate and a
-`--peaks-llocal` window (default 10000 bp), and p-values are converted to
-genome-wide Benjamini-Hochberg q-values with cutoff `--peaks-qval` (default
-0.05, as in `macs3 callpeak`). Add `--peaks-qscore` to also write a −log10(q)
-bedGraph track. When `--peaks` is not supplied, the called peaks also drive the
-fraction of reads in peaks (FRIP) in the report. Enabling this reads each BAM a
-second time; QC runs without `--call-peaks` are unaffected.
+Briefly, a Tn5-insertion pileup is built by extending each insertion to the
+size set by `--peaks-extsize` (150 bp by default), a local Poisson background
+is estimated from the genome-wide insertion rate and a `--peaks-llocal` window
+(10000 bp by default), and the resulting p-values are turned into genome-wide
+Benjamini-Hochberg q-values using the cutoff set by `--peaks-qval` (0.05 by
+default, as in `macs3 callpeak`). Adding `--peaks-qscore` will additionally
+write a -log10(q) bedGraph track. (Note that when `--peaks` is not supplied,
+the called peaks also become the peak set used for the fraction of reads in
+peaks, or FRIP, in the report.) Enabling this does mean each BAM is read a
+second time, though QC runs without `--call-peaks` are unaffected.
 
-The effective genome size used for the background rate and the q-value
-correction is, by default, the effective nuclear genome size reported by quaqc
-(summed nuclear chromosome sizes, accounting for `--target-list`/`--blacklist`,
-organelles excluded); it can be overridden with `--peaks-gsize` (e.g. to a
-mappable genome size matching `macs3 callpeak -g`). In a controlled comparison
-on a real Arabidopsis ATAC-seq sample — feeding the same quaqc-filtered
-insertion set to both tools and giving them the same effective genome size —
-the calls agree closely with `macs3 callpeak` at the shared default `q ≤ 0.05`
-(base-pair Jaccard ≈ 0.86–0.88, with the large majority of peaks reciprocally
-overlapping). quaqc follows MACS3's no-control background (genome-wide rate plus
-the large `--peaks-llocal` window), and like MACS3's no-control mode it does
-not use a smaller slocal window.
+By default, the effective genome size used for both the background rate and the
+q-value correction is the effective nuclear genome size reported by quaqc (the
+summed nuclear chromosome sizes, accounting for `--target-list`/`--blacklist`,
+with organelles excluded). This can be overridden with `--peaks-gsize` if you
+would rather supply your own value (e.g. a mappable genome size to match
+`macs3 callpeak -g`). In a controlled comparison on a real Arabidopsis
+ATAC-seq sample (feeding the same quaqc-filtered insertion set to both tools,
+and giving them the same effective genome size) the calls agree quite closely
+with `macs3 callpeak` at the shared default q-value cutoff of 0.05, with a
+base-pair Jaccard of roughly 0.86-0.88 and the large majority of peaks
+reciprocally overlapping. It is worth keeping in mind however that quaqc
+follows MACS3's no-control background (the genome-wide rate together with the
+large `--peaks-llocal` window) and, like MACS3 in that mode, does not use a
+smaller slocal window.
 
 ### Creating insertion BED files for use by MACS2/3
 
@@ -185,13 +191,14 @@ to 150 bp, centered around the 5-prime end of each read. (To use the original re
 quaqc --bedGraph --bedGraph-tn5 --bedGraph-qlen 1 Sample.bam
 ```
 
-The Tn5 shift defaults to **+4/-4** as of quaqc 1.7 (previously +4/-5). The
-Tn5 dimer leaves a 9-bp staggered cut, and each strand's 5' end sits 4 bp
-into the genome from the molecule's centre; +4/-4 is the symmetric, more
-accurate convention. The older +4/-5 came from a different interpretation
-in which the two strands' cut positions were treated as 9 bp apart rather
-than as a single 4-bp-offset cut on each strand. The shift can still be
-adjusted to any value via `--tn5-fwd` and `--tn5-rev`.
+As of quaqc 1.7 the Tn5 shift defaults to **+4/-4** (it was previously +4/-5).
+The reasoning is that the Tn5 dimer leaves a 9-bp staggered cut, with each
+strand's 5-prime end sitting 4 bp into the genome from the centre of the
+molecule, so a symmetric +4/-4 is the more accurate convention. The older
++4/-5 came from a slightly different interpretation, in which the two strands'
+cut positions were treated as being 9 bp apart rather than as a single
+4-bp-offset cut on each strand. In any case, the shift can still be set to
+whatever values you like via `--tn5-fwd` and `--tn5-rev`.
 
 ### Filtering a single-cell ATAC-seq BAM by cell type
 
