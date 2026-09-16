@@ -1,5 +1,5 @@
-UNRELEASED
-----------
+CHANGES IN VERSION 1.7 (2026-09-08)
+-----------------------------------
 
 * Added MACS3-style peak calling with no control needed (--call-peaks). For
   each sample, quaqc builds a Tn5-insertion pileup, estimates a local Poisson
@@ -164,4 +164,3 @@ CHANGES IN VERSION 1.1 (2024-06-13)
   even if multiple overlapping ranges exist
 
 * Fixed a bug with read overlap detection for --tss option
-

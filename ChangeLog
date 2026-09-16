@@ -1,3 +1,13 @@
+2026-09-08  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
+
+* Bump quaqc to version 1.7 in the executable, citation metadata,
+  release notes, manual, and example report.
+* README.md: Tighten the introduction and usage examples, update the
+  testing description, and consolidate Tn5 offset guidance. Document
+  the +4/-4 default and how to reproduce the earlier +4/-5 offset.
+* doc/quaqc.1.md, doc/quaqc.1: Update Tn5 option descriptions for
+  version 1.7 and regenerate the installed manual.
+
 2026-05-23  Benjamin Jean-Marie Tremblay  <benjmtremblay@gmail.com>
 
 * .github/workflows/quaqc.yaml: Wire matrix.cc into the Ubuntu job's
@@ -275,4 +285,3 @@
 * Fixed a bug with detection of read overlapping with --tss
 * Bumped quaqc version to 1.1
 * Count ranges from --peaks flag before merging them
-

@@ -1,11 +1,17 @@
-[![install with bioconda](https://img.shields.io/badge/install%20with-bioconda-brightgreen.svg?style=flat)](http://bioconda.github.io/recipes/quaqc/README.html)
+[![install with bioconda](https://img.shields.io/badge/install%20with-bioconda-brightgreen.svg?style=flat)](https://bioconda.github.io/recipes/quaqc/README.html)
 # quaqc: *QU*ick *A*TAC-seq *Q*uality *C*ontrol
 
-_Also works with any unspliced DNA-seq experiment! Compatible with plant genomes!!_
+quaqc provides ATAC-seq quality control, read filtering, and genomic track
+generation, with separate metrics for nuclear, mitochondrial, and plastid reads.
+It also supports other unspliced DNA-seq experiments, such as ChIP-seq.
+
+**Version 1.7** adds optional peak calling and uses +4/-4 as the default Tn5
+offset. See [NEWS](NEWS) for the full list of changes and
+[Tn5 offsets](#tn5-offsets) for compatibility with earlier versions.
 
 ## Installation
 
-Requires gcc/clang and GNU Make, tested with macOS and Linux. Basic install:
+Requires GCC or Clang and GNU Make. Tested on macOS and Linux:
 
 ```sh
 git clone https://github.com/bjmt/quaqc  # Or download latest release
@@ -17,7 +23,8 @@ make install  # Copy quaqc + manual to /usr/local (optional, may require sudo)
 
 See [INSTALL](./INSTALL) for configuration options.
 
-Alternatively for conda users, grab it from [Bioconda](https://bioconda.github.io/recipes/quaqc/README.html):
+Alternatively, install the version available from
+[Bioconda](https://bioconda.github.io/recipes/quaqc/README.html):
 
 ```sh
 # Example environment setup:
@@ -29,10 +36,14 @@ conda create -y --name quaqc -c conda-forge -c bioconda quaqc
 To see a basic description of all available parameters, run `./quaqc -h`. For
 more detailed help, see the [manual page](./doc/quaqc.1.md).
 
-quaqc comes built-in with sensible defaults, meaning few parameters must be
-specified for regular usage. (The hardcoded defaults can be changed before
-compilation by editing [quaqc.h](src/quaqc.h).) To run quaqc using the test
-data:
+Run QC on a coordinate-sorted BAM using the default filters:
+
+```sh
+quaqc Sample.bam
+# -> Sample.quaqc.txt
+```
+
+For an example with peaks, TSSs, and a target region, use the included test data:
 
 ```sh
 ./quaqc -v --output-dir . --peaks test/peak.bed --tss test/tss.bed \
@@ -40,24 +51,24 @@ data:
 cat ./reads.quaqc.txt
 ```
 
-This command changes the location of the output QC report to the current directory,
-and uses the peak and TSS files to generate additional stats. Since this example
-BAM is just a subset of reads contained within a small region of the Arabidopsis
-genome, the `target.bed`
-file restricts quaqc to only consider that region of the genome (and thus adjust
-how it calculates the stats). See a copy of the output
-report [here](./test/reads.quaqc.txt). 
+This writes the report to the current directory and uses the peak and TSS
+files to calculate additional metrics. The example BAM contains reads from a
+small region of the Arabidopsis genome, so `target.bed` restricts the analysis
+and adjusts the effective genome size accordingly. See the
+[example report](test/reads.quaqc.txt) and [metric definitions](doc/metrics.md).
 
 Note that quaqc can also save the final reads passing all filters to a new BAM
 file via the `-S/--keep` flag. (This will increase the runtime.)
 
 ## quaqcr
 
-For those who prefer to analyze their data with R, a companion package
-[`quaqcr`](https://github.com/bjmt/quaqcr) is available. This package contains
-functions for both executing quaqc from within R as well as analyzing all of
-its outputs made available when outputting the results in JSON format. See
-the README for a detailed tutorial.
+The companion R package [`quaqcr`](https://github.com/bjmt/quaqcr) can run
+quaqc and analyse its JSON outputs. See its README for a tutorial. To save
+JSON alongside the text report:
+
+```sh
+quaqc --json Sample.quaqc.json Sample.bam
+```
 
 ## Help
 
@@ -74,16 +85,13 @@ Tremblay, B.J.M. and Qüesta, J.I. (2024). quaqc: efficient and quick ATAC-seq q
 
 There are two test suites included in `test/`.
 
-The first (`make test`) simply runs quaqc on `test/reads.bam` and diffs the
-output against the committed reference report `test/reads.quaqc.txt`. Nothing
-beyond quaqc itself is needed to run it. If you have made intentional changes
-to the output format or the statistics, you can regenerate the reference by
-replacing `reads.quaqc.txt` with the new output.
+The first (`make test`) compares the QC report and peak coordinates from
+`test/reads.bam` against committed references. It uses standard shell tools
+and requires no additional bioinformatics software.
 
 The second (`bash test/test_suite.sh`) is a more comprehensive suite which
-builds small BAMs from scratch and checks specific behaviours, including
-regression tests for all of the bug fixes so far. It does need a couple of
-extra things to be available:
+builds small BAMs from scratch and checks filtering, metrics, output formats,
+and bug regressions. It requires:
 
 - `samtools` (for creating and indexing the BAMs)
 - `python3` (only the standard library, for parsing the JSON output)
@@ -92,10 +100,9 @@ extra things to be available:
 
 ### Calling peaks directly (no control needed)
 
-Normally peak calling is left to a dedicated tool such as MACS3, but for
-convenience quaqc can also call peaks itself during a QC run, without needing
-an input/control sample, using a MACS3-style algorithm. Simply add the
-`--call-peaks` flag and quaqc will write an ENCODE narrowPeak file per sample:
+quaqc can call peaks during a QC run using a MACS3-style algorithm without
+an input/control sample. Add `--call-peaks` to write a BGZF-compressed ENCODE
+narrowPeak file per sample:
 
 ```sh
 quaqc -v --call-peaks Sample.bam
@@ -108,10 +115,9 @@ is estimated from the genome-wide insertion rate and a `--peaks-llocal` window
 (10000 bp by default), and the resulting p-values are turned into genome-wide
 Benjamini-Hochberg q-values using the cutoff set by `--peaks-qval` (0.05 by
 default, as in `macs3 callpeak`). Adding `--peaks-qscore` will additionally
-write a -log10(q) bedGraph track. (Note that when `--peaks` is not supplied,
-the called peaks also become the peak set used for the fraction of reads in
-peaks, or FRIP, in the report.) Enabling this does mean each BAM is read a
-second time, though QC runs without `--call-peaks` are unaffected.
+write a -log10(q) bedGraph track. When `--peaks` is not supplied, the called
+peaks are also used for FRIP in the report. Peak calling requires a second
+pass through each BAM.
 
 By default, the effective genome size used for both the background rate and the
 q-value correction is the effective nuclear genome size reported by quaqc (the
@@ -123,18 +129,20 @@ ATAC-seq sample (feeding the same quaqc-filtered insertion set to both tools,
 and giving them the same effective genome size) the calls agree quite closely
 with `macs3 callpeak` at the shared default q-value cutoff of 0.05, with a
 base-pair Jaccard of roughly 0.86-0.88 and the large majority of peaks
-reciprocally overlapping. It is worth keeping in mind however that quaqc
-follows MACS3's no-control background (the genome-wide rate together with the
-large `--peaks-llocal` window) and, like MACS3 in that mode, does not use a
-smaller slocal window.
+reciprocally overlapping. This comparison is specific to that sample and
+matched settings. quaqc uses the genome-wide rate and the large
+`--peaks-llocal` window for its background; it does not use a smaller slocal
+window.
+
+Use `--peaks-split FRAC` to optionally split peaks at valleys between local
+pileup maxima. See the [manual](doc/quaqc.1.md) for all peak-calling options.
+For a count matrix across samples, provide a shared BED file with `--peaks`;
+sample-specific calls cannot be used directly with `--quant`.
 
 ### Creating insertion BED files for use by MACS2/3
 
-A common method for calling ATAC-seq peaks is to provide the reads as a
-BED file in order to trick MACS2/3 into using individual reads during pileup
-instead of the fragment coordinates in paired-end data. Using the `--bed`
-option, this can be done using quaqc, generating identical output as
-`bedtools bamtobed`. For example:
+To call peaks from individual alignment ends, export reads with `--bed`
+and pass the result to MACS2/3 as BED input:
 
 ```sh
 quaqc -0 --bed Sample.bam
@@ -146,64 +154,46 @@ macs3 callpeak [...] \
     --nomodel --nolambda
 ```
 
-However since we only care about the 5-prime ends of each read (i.e. the
-insertion sites) when calling peaks this way, we can also add the `--bed-ins`
-flag to tell quaqc to only output the 5-prime coordinates of the reads with
-no additional BED fields, saving a decent amount of disk space in a way
-which will not affect MACS2/3.
+Add `--bed-ins` to export only the 5-prime insertion coordinates in BED3
+format, reducing file size. Add `--bed-tn5` if Tn5-corrected coordinates are
+required. Both exports apply quaqc's read filters.
 
 ### Quantifying reads overlapping peaks from a BED file
 
-After finding peaks, the next step is generally to quantify the number of
-reads present within the peaks in each sample. quaqc
-offers the ability to do this via the `--quant` option. For example, in
-a scenario where the current directory contains several BAM files:
+Use `--quant` to count reads in a shared peak set across several BAM files:
 
 ```sh
 quaqc -0 --peaks peaks.bed --quant counts.tsv --quant-ins --quant-tn5 *.bam
 ```
 
-Here, the `--quant` option is used to tell quaqc where to output the counts
-to (in TSV format). A couple of additional flags are set: `--quant-ins` tells
-quaqc to only consider the Tn5 insertion coordinates for each read when
-looking for overlaps instead of the entire read, and `--quant-tn5` will
-tell quaqc to adjust the read coordinates to account for the Tn5
-transposition offset when looking for overlapping peaks. Since all read
-filters are still applied during read counting, this removes the need to
-create a second filtered BAM before quantification.
+This writes a TSV count matrix. `--quant-ins` counts overlaps at the 5-prime
+insertion coordinate, and `--quant-tn5` applies the Tn5 offset before checking
+overlaps. Read filters are applied during counting, so a separate filtered
+BAM is unnecessary.
 
 ### Creating bedGraph files centered around the 5-prime ends of reads
 
-Typically read pileups of ATAC-seq data (such as bedGraph files) are made
-in such a way as to visualize the sites of transposition, which are the
-5-prime ends of the reads. This means needing to resize each read before
-creating a bedGraph file. Both of these steps can be performed simultaneously
-using quaqc:
+To visualise insertion density, resize reads around their 5-prime ends and
+write a bedGraph in one step:
 
 ```sh
 quaqc -0 --bedGraph --bedGraph-qlen 150 Sample.bam
 ```
 
-In this example, a bedGraph file is created where each read is resized
-to 150 bp, centered around the 5-prime end of each read. (To use the original read sizes without resizing, simply set `--bedGraph-qlen` to 0.) This functionality can also be used to visualize the exact insertions, adjusting for the Tn5 transposition shift:
+This centres a 150-bp window on each read's 5-prime end. Set
+`--bedGraph-qlen 0` to retain the original alignment coordinates. For
+single-base insertions with the Tn5 offset applied:
 
 ```sh
 quaqc --bedGraph --bedGraph-tn5 --bedGraph-qlen 1 Sample.bam
 ```
 
-As of quaqc 1.7 the Tn5 shift defaults to **+4/-4** (it was previously +4/-5).
-The reasoning is that the Tn5 dimer leaves a 9-bp staggered cut, with each
-strand's 5-prime end sitting 4 bp into the genome from the centre of the
-molecule, so a symmetric +4/-4 is the more accurate convention. The older
-+4/-5 came from a slightly different interpretation, in which the two strands'
-cut positions were treated as being 9 bp apart rather than as a single
-4-bp-offset cut on each strand. In any case, the shift can still be set to
-whatever values you like via `--tn5-fwd` and `--tn5-rev`.
+See [Tn5 offsets](#tn5-offsets) for the defaults and how to override them.
 
 ### Filtering a single-cell ATAC-seq BAM by cell type
 
 Using a set of barcodes, quaqc can subset a BAM by making use of the `--rg-list` and
-`--keep` options. For example, using the common `CB` SAM flag typically used for storing
+`--keep` options. For example, using the `CB` SAM tag for cell
 barcodes:
 
 ```sh
@@ -214,16 +204,10 @@ The `-0` flag prevents quaqc from creating a QC report, thus making the output B
 the only file created by quaqc. The `-A` flag can be used if this BAM has already been
 filtered, and no additional filtering is desired.
 
-### Fast iteration of the effects of different read quality thresholds
+### Comparing read quality thresholds
 
-quaqc is fairly performant, but it can still require some patience for decently
-sized BAMs (e.g., about one minute for 80 million reads from Arabidopsis ATAC-seq).
-To substantially speed up quaqc to iterate through different filtering
-thresholds, make use of the `-n/--target-names` to restrict quaqc to only
-look at single chromosomes. This is often enough to get an idea of the quality of
-the data while getting a several fold speed up (e.g., restricting quaqc to the
-first chromosome of Arabidopsis takes just over 10 seconds for the previously
-mentioned example).
+Use `-n/--target-names` to restrict QC to a chromosome when exploring
+filtering thresholds. This reduces the amount of data scanned per run.
 
 For example, to try out several MAPQ thresholds for an Arabidopsis ATAC-seq sample
 by only scanning chromosome 1 (which is just '1' for this version of TAIR10):
@@ -234,17 +218,14 @@ for i in 5 10 15 20 25 30 ; do
 done
 ```
 
-Now, six different MAPQ thresholds have been tested in the time it would take
-to process the entire BAM file once across all chromosomes. (The `-i/--title`
-flag is used to add a unique title to each run.)
+Each threshold produces a separate report. The `-i/--title` flag labels
+each run; `-O/--output-ext` gives it a distinct output filename.
 
 ### Quick motif footprints
 
-The TSS pileup functionality of quaqc can be used to instead generate motif
-footprints. Note that these are only useful for testing, as no correction
-of base composition is peformed to reduce Tn5 transposase insertion biases. The output
-must be saved in JSON format to recover the footprint data, which can then
-be plotted with an external program (such as [`quaqcr`](https://github.com/bjmt/quaqcr)).
+The TSS pileup can also generate exploratory motif footprints. These are
+uncorrected for Tn5 sequence bias. Save the output as JSON to recover the
+pileup for plotting, for example with [`quaqcr`](https://github.com/bjmt/quaqcr).
 
 In this example code, the `--footprint` preset will adjust the TSS pileup
 to produce single base resolution data of Tn5 transposase insertion
@@ -266,17 +247,19 @@ found useful. If you can think of additional important ones,
 please create an issue on GitHub and I would be happy to implement
 them if it seems feasible to do so.
 
-## Extra
+## Input preparation and compatibility
 
-### A note on the default Tn5 shift values (+4/-5)
+### Tn5 offsets
 
-It is standard practice to adjust the start coordinates of ATAC-seq
-fragments to account for the ~9 bp footprint of the Tn5 transposase by
-adding 4 bp to the start and substracting 5 bp from the end (+4/-5).
-However, some articles such as [this one](https://www.biorxiv.org/content/10.1101/2024.12.25.630221v2.full)
-instead suggest +4/-4 might better capture the true Tn5 offset and allow
-for better estimation of the sequence composition bias of transposition.
-To use this alternative offset in quaqc, simply add `--tn5-rev 4`.
+In quaqc 1.7, the default Tn5 offset is **+4/-4**: forward-strand
+5-prime coordinates are shifted by +4 bp and reverse-strand coordinates
+by -4 bp. Earlier versions used +4/-5. To reproduce the earlier offset,
+add `--tn5-rev 5` to your command.
+
+The offsets are configurable with `--tn5-fwd` and `--tn5-rev`. Enable
+shifting for the relevant output using `--tss-tn5`, `--bedGraph-tn5`,
+`--bed-tn5`, or `--quant-tn5`; setting an offset alone does not enable it.
+The `--nfr` and `--footprint` presets enable `--tss-tn5` automatically.
 
 ### Information on input BAMs
 
@@ -309,29 +292,19 @@ This requires a sequence aligner which can output its results to `stdout`,
 as well as being grouped by read name. For further information check out
 [this article](http://www.htslib.org/algorithms/duplicate.html).
 
-quaqc only works with indexed BAMs, though actually indexing them before
-using quaqc is optional. If no index can be found then quaqc will
-attempt to create the index.
-
 ### CRAM
 
-As far as I can tell CRAM files work fine as well, as long as the reference
-is available locally. See the notes in the installation instructions
-about compiling quaqc with libcurl if you need to work with CRAMs depending
-on remote references. The Bioconda version is dynamically linked to the full version of HTSlib, making it fully compatible with any type of CRAM.
+CRAM support depends on the linked HTSlib and reference availability.
+See [INSTALL](INSTALL) for optional compression libraries and libcurl
+support when references must be retrieved remotely.
 
 ### Long reads
 
-Some quick testing shows that quaqc seems to work with DNA-seq long read
-BAMs too. However if you try it out and see obvious errors in the output,
-please open an issue and I will do my best to fix the problem. Overall
-this is probably the wrong tool to use to run QC on long reads. Keep in
-mind quaqc will not properly handle supplementary alignments.
+Long-read DNA-seq BAMs have had limited testing. quaqc is designed for
+short-read data, and its handling of supplementary alignments limits its
+suitability for long-read QC.
 
 ### Spliced reads
 
-I have not tested quaqc with BAMs containing spliced reads (e.g. RNA-seq),
-but I expect most of the statistics (such as alignment and fragment lengths)
-would be incorrectly calculated. Even the number of reads may be wrongly
-counted, since quaqc is not set up to properly handle supplementary alignments.
-
+Spliced alignments, such as those from RNA-seq, are unsupported. Alignment
+and fragment statistics should not be relied on for these inputs.

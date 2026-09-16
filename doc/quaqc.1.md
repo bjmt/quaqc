@@ -1,4 +1,4 @@
-% QUAQC(1) Version 1.5 | quaqc User Manual
+% QUAQC(1) Version 1.7 | quaqc User Manual
 
 # NAME
 
@@ -17,7 +17,7 @@ a comprehensive set of aligned read metrics, including alignment size, fragment
 size, percent duplicates, mapq scores, read depth, GC content, and others.
 Although designed for ATAC-seq data, quaqc can also be used for other unspliced
 DNA-seq experiments (such as ChIP-seq) as many of the metrics are related to
-genereal sequencing quality.  Non-nuclear aligned reads can also be separately
+general sequencing quality. Non-nuclear aligned reads can also be separately
 considered if so desired, helpful when determining the level of chloroplast
 contamination in plant ATAC-seq.
 
@@ -230,10 +230,10 @@ accomplished using `samtools` in the following manner during alignment:
     instead use the actual coordinates of the reads, set this value to 0.
 
 **\--tss-tn5**
-:   When resizing the reads as described in the `--tss-qlen` option, adjust
-    the read five-prime coordinates forward 4 bases (to center the coordinate
-    in the middle of the Tn5 transposase binding site). This option is ignored
-    when `--tss-qlen` is set to 0.
+:   When resizing reads as described in `--tss-qlen`, shift the 5-prime
+    coordinates by +4 bp on the forward strand and -4 bp on the reverse strand.
+    These defaults can be changed with `--tn5-fwd` and `--tn5-rev`.
+    This option is ignored when `--tss-qlen` is set to 0.
 
 **\--omit-gc**
 :   Skip GC content metrics. This can shave off a small percentage of the
@@ -336,7 +336,7 @@ accomplished using `samtools` in the following manner during alignment:
 
 **\--bedGraph-tn5**
 :   Shift the 5-prime alignment coordinates of each read when generating the
-    bedGraph to account for the transposase offset (+4/-5), as per the
+    bedGraph to account for the transposase offset (+4/-4), as per the
     `--tss-tn5` option.
 
 **\--bedGraph-dir**=*DIR*
@@ -364,7 +364,7 @@ accomplished using `samtools` in the following manner during alignment:
 
 **\--bed-tn5**
 :   Shift the 5-prime alignment coordinates of each read when generating
-    then BED file to account for the transposase offset (+4/-5), as per the
+    the BED file to account for the transposase offset (+4/-4), as per the
     `--tss-tn5` option.
 
 **\--bed-dir**
@@ -393,7 +393,7 @@ accomplished using `samtools` in the following manner during alignment:
 
 **\--quant-tn5**
 :   Shift the 5-prime alignment coordinates of each read to account for
-    the transposase offset (+4/-5), as per the `--tss-tn5` option,
+    the transposase offset (+4/-4), as per the `--tss-tn5` option,
     before it is used to check for an overlap with a peak range. This option
     is applied before `--quant-ins`, if that is used.
 
@@ -493,14 +493,17 @@ accomplished using `samtools` in the following manner during alignment:
     filename extension. The file is always Gzipped.
 
 **\--tn5-fwd**=*INT*
-:   Alter the default value used to shift the 5-prime ends of reads when either
-    `--tss-tn5`, `--bedGraph-tn5`, or `--bed-tn5` are used. This value is added
-    to the start coordinate of forward strand reads.
+:   Set the forward-strand Tn5 offset (default: 4 bp). This value is added
+    to the 5-prime coordinate when `--tss-tn5`, `--bedGraph-tn5`,
+    `--bed-tn5`, or `--quant-tn5` is enabled. Setting an offset alone does
+    not enable shifting.
 
 **\--tn5-rev**=*INT*
-:   Alter the default value used to shift the 5-prime ends of reads when either
-    `--tss-tn5`, `--bedGraph-tn5`, or `--bed-tn5` are used. This value is substracted
-    from the end coordinate of reverse strand reads.
+:   Set the reverse-strand Tn5 offset (default: 4 bp). This value is subtracted
+    from the 5-prime coordinate when `--tss-tn5`, `--bedGraph-tn5`,
+    `--bed-tn5`, or `--quant-tn5` is enabled. Setting an offset alone does
+    not enable shifting. Use `--tn5-rev 5` to reproduce the +4/-5 default
+    used before quaqc 1.7.
 
 **-j** *INT*, **\--threads**=*INT*
 :   Set the number of child threads used to process input BAMs. At minimum,
@@ -536,4 +539,3 @@ Please report bugs on GitHub: <https://github.com/bjmt/quaqc/issues>
 # AUTHOR
 
 quaqc was created by Benjamin Jean-Marie Tremblay.
-
