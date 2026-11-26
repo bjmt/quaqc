@@ -492,8 +492,8 @@ excluded); it can be overridden with \f[CR]\-\-peaks\-gsize\f[R]
 \f[CR]macs3 callpeak \-g\f[R]).
 The QC pass records one insertion site per passing nuclear read (4 bytes
 each) for peak calling, so the BAM is only read once; with
-\f[CR]\-\-low\-mem\f[R] the BAM is instead read a second time, one
-chromosome at a time.
+\f[CR]\-\-low\-mem\f[R] the BAM is instead re\-read (twice, one
+chromosome at a time).
 When \f[CR]\-\-peaks\f[R] is \f[I]not\f[R] provided, the called peaks
 also become the peak set used for the fraction of reads in peaks (FRIP)
 in the report and JSON.

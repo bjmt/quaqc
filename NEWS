@@ -8,12 +8,19 @@ CHANGES IN DEVELOPMENT VERSION
   1.0 seconds with -j 4 instead of 3.2 seconds, and runs writing every output
   type drop from about 29 to 12 seconds. Results are unchanged.
 
-* Much faster --call-peaks: about 61 to 6 seconds for a 25 M read sample with
-  -j 8, with identical output. Peak emission no longer scans every segment of
-  the chromosome for each peak, the pileup sweep no longer sorts event arrays,
-  and Poisson scores are cached. The BAM is also no longer read a second
-  time: the QC pass keeps one insertion site per passing nuclear read (4 bytes
-  each) instead. --low-mem restores the second read.
+* Much faster --call-peaks with far less memory: for a 25 M read sample with
+  -j 8, about 60 to 7 seconds and 1.3 GB to 0.47 GB. Peak emission no longer
+  scans every segment of the chromosome for each peak, Poisson scores are
+  cached, and peaks are written as they are found instead of keeping every
+  scored segment in memory. The QC pass now keeps one insertion site per
+  passing nuclear read (4 bytes each) so the BAM is not read again; with
+  --low-mem it is re-read instead (twice, one chromosome at a time).
+
+* Peak q-values now give tied p-values a single q-value, ranking each distinct
+  p-value at 1 + the base pairs scored above it, as MACS3 does. Previously the
+  result for tied p-values depended on how qsort() ordered them, which can
+  differ between platforms. On two Arabidopsis ATAC-seq samples the called
+  peaks are identical, and q-values move by at most 0.0023.
 
 * Fixed CIGAR handling in the read depth and GC content calculations. Depth
   advanced its reference offset on soft clips and insertions, shifting those

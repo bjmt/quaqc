@@ -158,19 +158,6 @@ static inline int heap_pop_top(heap_t *h, int64_t *n, heap_t *out) {
   return 1;
 }
 
-// --- comparators -----------------------------------------------------------------
-
-static int cmp_seg_pscore_desc(const void *a, const void *b) {
-  double x = ((const seg_t *) a)->pscore, y = ((const seg_t *) b)->pscore;
-  return x < y ? 1 : (x > y ? -1 : 0);
-}
-
-static int cmp_seg_genomic(const void *a, const void *b) {
-  const seg_t *x = a, *y = b;
-  if (x->tid != y->tid) return x->tid < y->tid ? -1 : 1;
-  return x->beg < y->beg ? -1 : (x->beg > y->beg ? 1 : 0);
-}
-
 // --- stats ----------------------------------------------------------------------
 
 // -log10 P(X >= k | Poisson(lambda)) via kf_gammap, clamped. If that underflows,
@@ -324,24 +311,31 @@ static void collect_cuts_reread(htsFile *bam, bam_hdr_t *hdr, const int tid,
   sam_itr_destroy(itr);
 }
 
-// Score one chromosome from its unsorted cut sites (cuts is overwritten).
-static void score_chrom(const int tid, const hts_pos_t seqlen,
+// Drop cuts with an empty extension window and sort the rest; returns the count.
+static int64_t prepare_cuts(hts_pos_t *cuts, const int64_t n_cuts, hts_pos_t *tmp,
+    const hts_pos_t seqlen, const params_t *params) {
+  const hts_pos_t ext = params->peaks_extsize, hext = ext / 2;
+  int64_t n = 0;
+  for (int64_t k = 0; k < n_cuts; k++) {
+    if (ev_pile_end(cuts[k], hext, ext, seqlen) > ev_pile_beg(cuts[k], hext)) cuts[n++] = cuts[k];
+  }
+  radix_sort_pos(cuts, tmp, n);
+  return n;
+}
+
+// Called for each segment [a, b) with pscore >= p_floor.
+typedef void (*seg_fn)(void *ctx, const hts_pos_t a, const hts_pos_t b,
+    const int64_t pile, const double lambda, const double ps);
+
+// Sweep one chromosome's sorted cuts, scoring each constant-pileup segment.
+static void sweep_chrom(const hts_pos_t *cuts, const int64_t n, const hts_pos_t seqlen,
     const params_t *params, const double lambda_bg, const double p_floor,
-    hts_pos_t *cuts, int64_t n_cuts, hts_pos_t *tmp, khash_t(pscore) *cache,
-    seg_t **segs, int64_t *segs_n, int64_t *segs_m) {
+    khash_t(pscore) *cache, seg_fn fn, void *ctx) {
 
   const hts_pos_t ext  = params->peaks_extsize;
   const hts_pos_t hext = ext / 2;
   const hts_pos_t L    = params->peaks_llocal;
   const hts_pos_t hL   = L / 2;
-
-  // Drop cuts with an empty extension window.
-  int64_t n = 0;
-  for (int64_t k = 0; k < n_cuts; k++) {
-    if (ev_pile_end(cuts[k], hext, ext, seqlen) > ev_pile_beg(cuts[k], hext)) cuts[n++] = cuts[k];
-  }
-  if (n == 0) return;
-  radix_sort_pos(cuts, tmp, n);
 
   // Sweep the pileup and llocal breakpoints; both counts are constant within
   // each [a, b). As in MACS3's no-control path, lambda uses llocal only.
@@ -382,14 +376,7 @@ static void score_chrom(const int tid, const hts_pos_t seqlen,
           if (absent >= 0) kh_val(cache, it) = ps;
         }
       }
-
-      if (ps >= p_floor) {
-        seg_t sg;
-        sg.tid = tid; sg.beg = a; sg.end = b;
-        sg.pileup = pile; sg.lambda = lambda; sg.pscore = ps; sg.qscore = 0.0;
-        sg.raw = cuts_in(cuts, n, a, b);
-        ARR_PUSH(*segs, *segs_n, *segs_m, sg);
-      }
+      if (ps >= p_floor) fn(ctx, a, b, pile, lambda, ps);
     }
 
     // advance all events sharing position b
@@ -399,6 +386,53 @@ static void score_chrom(const int tid, const hts_pos_t seqlen,
     while (jl < n && ev_lloc_end(cuts[jl], hL, seqlen) == b)        { winc_l--; jl++; }
     a = b;
   }
+}
+
+// --- Benjamini-Hochberg over distinct pscores ------------------------------------
+
+// Retained bp per distinct pscore (keyed by the double's bits), then pscore -> qscore.
+static inline uint64_t ps_key(const double ps) { uint64_t k; memcpy(&k, &ps, sizeof(k)); return k; }
+
+static void bh_add_seg(void *ctx, const hts_pos_t a, const hts_pos_t b,
+    const int64_t pile, const double lambda, const double ps) {
+  (void) pile; (void) lambda;
+  khash_t(pscore) *bp = ctx;   // value holds a bp count, stored as a double
+  int absent;
+  khint_t it = kh_put(pscore, bp, (khint64_t) ps_key(ps), &absent);
+  if (absent) kh_val(bp, it) = 0.0;
+  kh_val(bp, it) += (double) (b - a);
+}
+
+typedef struct { double ps, bp; } ps_bp_t;
+
+static int cmp_ps_bp_desc(const void *x, const void *y) {
+  const double a = ((const ps_bp_t *) x)->ps, b = ((const ps_bp_t *) y)->ps;
+  return a < b ? 1 : (a > b ? -1 : 0);
+}
+
+// Turn the bp-per-pscore table into a pscore -> qscore table, in place. As in
+// MACS3, each distinct pscore is ranked at 1 + the bp scored above it.
+static void bh_table(khash_t(pscore) *t, const double g_eff) {
+  const int64_t n = kh_size(t);
+  if (n == 0) return;
+  ps_bp_t *v = alloc((size_t) n * sizeof(ps_bp_t));
+  int64_t i = 0;
+  for (khint_t it = kh_begin(t); it != kh_end(t); it++) {
+    if (!kh_exist(t, it)) continue;
+    uint64_t k = kh_key(t, it); double ps; memcpy(&ps, &k, sizeof(ps));
+    v[i].ps = ps; v[i].bp = kh_val(t, it); i++;
+  }
+  qsort(v, n, sizeof(ps_bp_t), cmp_ps_bp_desc);
+  double above = 0.0, prev_q = PEAKS_MAX_LOG10;
+  for (i = 0; i < n; i++) {
+    double q = v[i].ps + log10((above + 1.0) / g_eff);
+    if (q > prev_q) q = prev_q;
+    if (q < 0.0) q = 0.0;
+    prev_q = q;
+    above += v[i].bp;
+    kh_val(t, kh_get(pscore, t, (khint64_t) ps_key(v[i].ps))) = q;
+  }
+  free(v);
 }
 
 // --- narrowPeak emission ---------------------------------------------------------
@@ -617,6 +651,72 @@ static void emit_peak(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
       (int64_t) (summit - pbeg));
 }
 
+// --- streaming emission ----------------------------------------------------------
+
+typedef struct {
+  BGZF *pk_f, *qs_f;
+  bam_hdr_t *hdr;
+  int tid;
+  const char *label;
+  khash_t(pscore) *qtab;
+  const hts_pos_t *cuts; int64_t n_cuts;
+  double q_cut, split_prom;
+  hts_pos_t max_gap, min_len;
+  split_scratch_t *sc;
+  int64_t *n_peaks, *rip, *peak_bp;
+  hts_pos_t run_beg, run_end; double run_q;   // qscore track run
+  hts_pos_t cur_beg, cur_end;                 // peak being built
+  seg_t *buf; int64_t buf_n, buf_m;           // retained segments since cur_beg
+} emit_t;
+
+static void emit_qs_run(emit_t *e) {
+  if (e->run_beg >= 0) {
+    bgzf_printf(e->qs_f, "%s\t%"PRId64"\t%"PRId64"\t%.5f\n",
+        e->hdr->target_name[e->tid], (int64_t) e->run_beg, (int64_t) e->run_end, e->run_q);
+    e->run_beg = -1;
+  }
+}
+
+static void emit_cur_peak(emit_t *e) {
+  if (e->cur_beg < 0) return;
+  emit_peak_split(e->pk_f, e->hdr, e->tid, e->label, e->buf, 0, e->buf_n,
+      e->cur_beg, e->cur_end, e->min_len, e->split_prom, e->sc,
+      e->n_peaks, e->rip, e->peak_bp);
+  e->cur_beg = e->cur_end = -1;
+  e->buf_n = 0;
+}
+
+static void emit_seg(void *ctx, const hts_pos_t a, const hts_pos_t b,
+    const int64_t pile, const double lambda, const double ps) {
+  emit_t *e = ctx;
+  const double q = kh_val(e->qtab, kh_get(pscore, e->qtab, (khint64_t) ps_key(ps)));
+
+  if (e->qs_f != NULL) {
+    if (q <= 0.0) {
+      emit_qs_run(e);
+    } else if (e->run_beg >= 0 && a == e->run_end && q == e->run_q) {
+      e->run_end = b;
+    } else {
+      emit_qs_run(e);
+      e->run_beg = a; e->run_end = b; e->run_q = q;
+    }
+  }
+
+  // Nothing after cur_end + max_gap can join the current peak.
+  if (e->cur_beg >= 0 && a - e->cur_end > e->max_gap) emit_cur_peak(e);
+  if (q >= e->q_cut) {
+    if (e->cur_beg < 0) e->cur_beg = a;
+    if (b > e->cur_end) e->cur_end = b;
+  } else if (e->cur_beg < 0) {
+    return;
+  }
+  seg_t sg;
+  sg.tid = e->tid; sg.beg = a; sg.end = b;
+  sg.pileup = pile; sg.lambda = lambda; sg.pscore = ps; sg.qscore = q;
+  sg.raw = cuts_in(e->cuts, e->n_cuts, a, b);
+  ARR_PUSH(e->buf, e->buf_n, e->buf_m, sg);
+}
+
 // --- driver ----------------------------------------------------------------------
 
 void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
@@ -656,135 +756,84 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
       g_user ? "user-set" : "effective nuclear", g_eff, lambda_bg,
       params->peaks_extsize, params->peaks_llocal, qval);
 
-  // Pass B over nuclear chromosomes, in header order (= stats list order).
-  seg_t *segs = NULL; int64_t segs_n = 0, segs_m = 0;
+  // Pass B, two sweeps per nuclear chromosome (header order): the first
+  // tallies bp per pscore for BH, the second emits peaks as they are found.
   hts_pos_t *cuts = NULL, *tmp = NULL; int64_t m_cuts = 0, m_tmp = 0;
   khash_t(pscore) *cache = kh_init(pscore);
-  stats_t *st = results->seqs;
-  for (int tid = 0; tid < hdr->n_targets && st != NULL; tid++, st = st->next) {
-    if (st->type != SEQ_NUCL || st->actual <= 0) continue;
-    const hts_pos_t seqlen = (hts_pos_t) hdr->target_len[tid];
-    int64_t n_cuts = 0;
-    if (pc != NULL && pc->stored[tid]) {
-      n_cuts = pc->n[tid];
-      if (n_cuts > m_cuts) {
-        free(cuts);
-        m_cuts = n_cuts;
-        cuts = alloc((size_t) m_cuts * sizeof(hts_pos_t));
+  khash_t(pscore) *qtab  = kh_init(pscore);
+  int64_t n_peaks = 0, rip = 0, peak_bp = 0;
+
+  for (int sweep = 0; sweep < 2; sweep++) {
+    BGZF *pk_f = NULL, *qs_f = NULL;
+    char label[256];
+    split_scratch_t sc; scratch_init(&sc);
+    emit_t e;
+    memset(&e, 0, sizeof(e));
+    if (sweep == 1) {
+      bh_table(qtab, g_eff);
+      pk_f = init_peaks_f(bam->fn, params);
+      qs_f = params->peaks_qscore ? init_qscore_f(bam->fn, params) : NULL;
+      sample_label(bam->fn, label, sizeof(label));
+      e.pk_f = pk_f; e.qs_f = qs_f; e.hdr = hdr; e.label = label; e.qtab = qtab;
+      e.q_cut = q_cut; e.split_prom = params->peaks_split_prom;
+      e.max_gap = max_gap; e.min_len = min_len; e.sc = &sc;
+      e.n_peaks = &n_peaks; e.rip = &rip; e.peak_bp = &peak_bp;
+    }
+
+    stats_t *st = results->seqs;
+    for (int tid = 0; tid < hdr->n_targets && st != NULL; tid++, st = st->next) {
+      if (st->type != SEQ_NUCL || st->actual <= 0) continue;
+      const hts_pos_t seqlen = (hts_pos_t) hdr->target_len[tid];
+      const bool have = pc != NULL && pc->stored[tid];
+      int64_t n_cuts = 0;
+      if (have) {
+        n_cuts = pc->n[tid];
+        if (n_cuts > m_cuts) {
+          free(cuts);
+          m_cuts = n_cuts;
+          cuts = alloc((size_t) m_cuts * sizeof(hts_pos_t));
+        }
+        for (int64_t k = 0; k < n_cuts; k++) cuts[k] = (hts_pos_t) pc->cuts[tid][k];
+      } else {
+        collect_cuts_reread(bam, hdr, tid, seqlen, params, &cuts, &n_cuts, &m_cuts);
       }
-      for (int64_t k = 0; k < n_cuts; k++) cuts[k] = (hts_pos_t) pc->cuts[tid][k];
-      peak_cuts_free_tid(pc, tid);
-    } else {
-      collect_cuts_reread(bam, hdr, tid, seqlen, params, &cuts, &n_cuts, &m_cuts);
+      if (n_cuts > m_tmp) {
+        free(tmp);
+        m_tmp = m_cuts;
+        tmp = alloc((size_t) m_tmp * sizeof(hts_pos_t));
+      }
+      // Stored cuts are written back sorted after the first sweep.
+      if (!have || sweep == 0) n_cuts = prepare_cuts(cuts, n_cuts, tmp, seqlen, params);
+      if (have && sweep == 0) {
+        for (int64_t k = 0; k < n_cuts; k++) pc->cuts[tid][k] = (uint32_t) cuts[k];
+        pc->n[tid] = n_cuts;
+      }
+
+      if (sweep == 0) {
+        sweep_chrom(cuts, n_cuts, seqlen, params, lambda_bg, p_floor, cache, bh_add_seg, qtab);
+      } else {
+        e.tid = tid; e.cuts = cuts; e.n_cuts = n_cuts;
+        e.run_beg = e.cur_beg = e.cur_end = -1;
+        sweep_chrom(cuts, n_cuts, seqlen, params, lambda_bg, p_floor, cache, emit_seg, &e);
+        if (qs_f != NULL) emit_qs_run(&e);
+        emit_cur_peak(&e);
+        if (have) peak_cuts_free_tid(pc, tid);
+      }
     }
-    if (n_cuts > m_tmp) {
-      free(tmp);
-      m_tmp = m_cuts;
-      tmp = alloc((size_t) m_tmp * sizeof(hts_pos_t));
+
+    if (sweep == 1) {
+      free(e.buf);
+      scratch_free(&sc);
+      if (pk_f != NULL && bgzf_close(pk_f) < 0)
+        warn("Failed to close narrowPeak file for '%s'.", bam->fn);
+      if (qs_f != NULL && bgzf_close(qs_f) < 0)
+        warn("Failed to close qscore file for '%s'.", bam->fn);
     }
-    score_chrom(tid, seqlen, params, lambda_bg, p_floor, cuts, n_cuts, tmp,
-        cache, &segs, &segs_n, &segs_m);
   }
   free(cuts); free(tmp);
   kh_destroy(pscore, cache);
+  kh_destroy(pscore, qtab);
 
-  // Genome-wide BH over retained segments (N = effective genome size).
-  if (segs_n > 0) {
-    qsort(segs, segs_n, sizeof(seg_t), cmp_seg_pscore_desc);
-    int64_t rank = 0;
-    double prev_q = PEAKS_MAX_LOG10;
-    for (int64_t k = 0; k < segs_n; k++) {
-      rank += segs[k].end - segs[k].beg;
-      double q = segs[k].pscore + log10((double) rank / g_eff);
-      if (q > prev_q) q = prev_q;       // monotone non-increasing
-      if (q < 0.0) q = 0.0;
-      segs[k].qscore = q;
-      prev_q = q;
-    }
-    qsort(segs, segs_n, sizeof(seg_t), cmp_seg_genomic);
-  }
-
-  // Emit.
-  BGZF *pk_f = init_peaks_f(bam->fn, params);
-  BGZF *qs_f = params->peaks_qscore ? init_qscore_f(bam->fn, params) : NULL;
-  char label[256];
-  sample_label(bam->fn, label, sizeof(label));
-
-  int64_t n_peaks = 0, rip = 0, peak_bp = 0;
-
-  // One reusable scratch for the subpeak splitter across all peaks of this
-  // sample (grows on demand). Eliminates ~7 per-peak alloc()s when splitting.
-  split_scratch_t sc; scratch_init(&sc);
-
-  // Per chromosome: write the qscore track, then merge segments with
-  // qscore >= q_cut and gaps <= max_gap into peaks.
-  int64_t s = 0;
-  while (s < segs_n) {
-    int tid = segs[s].tid;
-    int64_t chr_end = s;
-    while (chr_end < segs_n && segs[chr_end].tid == tid) chr_end++;
-
-    if (qs_f != NULL) {
-      // One row per run of adjacent segments with equal qscore.
-      hts_pos_t run_beg = -1, run_end = -1;
-      double    run_q   = 0.0;
-      for (int64_t k = s; k < chr_end; k++) {
-        if (segs[k].qscore <= 0.0) {
-          if (run_beg >= 0) {
-            bgzf_printf(qs_f, "%s\t%"PRId64"\t%"PRId64"\t%.5f\n",
-                hdr->target_name[tid], (int64_t) run_beg,
-                (int64_t) run_end, run_q);
-            run_beg = -1;
-          }
-          continue;
-        }
-        if (run_beg < 0) {
-          run_beg = segs[k].beg; run_end = segs[k].end; run_q = segs[k].qscore;
-        } else if (segs[k].beg == run_end && segs[k].qscore == run_q) {
-          run_end = segs[k].end;
-        } else {
-          bgzf_printf(qs_f, "%s\t%"PRId64"\t%"PRId64"\t%.5f\n",
-              hdr->target_name[tid], (int64_t) run_beg,
-              (int64_t) run_end, run_q);
-          run_beg = segs[k].beg; run_end = segs[k].end; run_q = segs[k].qscore;
-        }
-      }
-      if (run_beg >= 0) {
-        bgzf_printf(qs_f, "%s\t%"PRId64"\t%"PRId64"\t%.5f\n",
-            hdr->target_name[tid], (int64_t) run_beg,
-            (int64_t) run_end, run_q);
-      }
-    }
-
-    hts_pos_t cur_beg = -1, cur_end = -1;
-    for (int64_t k = s; k < chr_end; k++) {
-      if (segs[k].qscore < q_cut) continue;             // not above cutoff
-      if (cur_beg < 0) {
-        cur_beg = segs[k].beg; cur_end = segs[k].end;
-      } else if (segs[k].beg - cur_end <= max_gap) {    // bridge the gap
-        if (segs[k].end > cur_end) cur_end = segs[k].end;
-      } else {                                          // gap too large
-        emit_peak_split(pk_f, hdr, tid, label, segs, s, chr_end,
-            cur_beg, cur_end, min_len, params->peaks_split_prom, &sc,
-            &n_peaks, &rip, &peak_bp);
-        cur_beg = segs[k].beg; cur_end = segs[k].end;
-      }
-    }
-    if (cur_beg >= 0) {
-      emit_peak_split(pk_f, hdr, tid, label, segs, s, chr_end,
-          cur_beg, cur_end, min_len, params->peaks_split_prom, &sc,
-          &n_peaks, &rip, &peak_bp);
-    }
-
-    s = chr_end;
-  }
-
-  scratch_free(&sc);
-  free(segs);
-  if (pk_f != NULL && bgzf_close(pk_f) < 0)
-    warn("Failed to close narrowPeak file for '%s'.", bam->fn);
-  if (qs_f != NULL && bgzf_close(qs_f) < 0)
-    warn("Failed to close qscore file for '%s'.", bam->fn);
 
   results->peaks_called = n_peaks;
   msg("|--> Called %"PRId64" peak%s for '%s'.\n",
