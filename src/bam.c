@@ -25,6 +25,7 @@
 #include <math.h>  // sqrt(), lround()
 #include <limits.h>
 #include <assert.h>
+#include <string.h>  // memcpy()
 #include "htslib/hts.h"
 #include "htslib/sam.h"
 #include "bedidx.h"
@@ -160,6 +161,57 @@ static hts_pos_t bases_covered(const bam1_t *b) {
   return l;
 }
 
+// GC/AT counting over BAM's 4-bit packed sequence. In seq_nt16 coding A=1,
+// C=2, G=4 and T=8; every other code (N and IUPAC ambiguity codes) counts as
+// neither. Counts are packed into one 64-bit value, GC in the low 32 bits and
+// AT in the high 32 bits, so a whole byte (two bases) is one lookup and one add.
+#define NT_GC(n) ((uint64_t) ((n) == 2 || (n) == 4))
+#define NT_AT(n) ((uint64_t) ((n) == 1 || (n) == 8))
+#define NT_GCAT(n) (NT_GC(n) | (NT_AT(n) << 32))
+#define BYTE_GCAT(x) (NT_GCAT((x) >> 4) + NT_GCAT((x) & 15))
+#define GCAT_R4(i)  BYTE_GCAT(i), BYTE_GCAT(i + 1), BYTE_GCAT(i + 2), BYTE_GCAT(i + 3)
+#define GCAT_R16(i) GCAT_R4(i), GCAT_R4(i + 4), GCAT_R4(i + 8), GCAT_R4(i + 12)
+#define GCAT_R64(i) GCAT_R16(i), GCAT_R16(i + 16), GCAT_R16(i + 32), GCAT_R16(i + 48)
+
+static const uint64_t gcat_nibble[16] = {
+  NT_GCAT(0), NT_GCAT(1), NT_GCAT(2),  NT_GCAT(3),  NT_GCAT(4),  NT_GCAT(5),  NT_GCAT(6),  NT_GCAT(7),
+  NT_GCAT(8), NT_GCAT(9), NT_GCAT(10), NT_GCAT(11), NT_GCAT(12), NT_GCAT(13), NT_GCAT(14), NT_GCAT(15)
+};
+static const uint64_t gcat_byte[256] = {
+  GCAT_R64(0), GCAT_R64(64), GCAT_R64(128), GCAT_R64(192)
+};
+
+// Packed GC/AT counts for query positions [beg, end). Even positions sit in
+// the high nibble of a byte and odd ones in the low nibble.
+static inline uint64_t gcat_range(const uint8_t *seq, int beg, const int end) {
+  uint64_t acc = 0;
+  if (beg >= end) return 0;
+  if (beg & 1) {
+    acc += gcat_nibble[seq[beg >> 1] & 15];
+    beg++;
+  }
+  const uint8_t *p = seq + (beg >> 1);
+  const int nbytes = (end - beg) >> 1;
+  int i = 0;
+  // 16 bases per 64-bit word. With xk holding bit k of every nibble, a base is
+  // C (2) or G (4) when exactly one of bits 1 and 2 is set and neither bit 0
+  // nor bit 3 is, and A (1) or T (8) likewise with the roles swapped. Base
+  // order within the word does not matter for a count, so endianness doesn't.
+  uint64_t gc_n = 0, at_n = 0;
+  for (; i + 8 <= nbytes; i += 8) {
+    uint64_t w;
+    memcpy(&w, p + i, 8);
+    const uint64_t m = 0x1111111111111111ULL;
+    const uint64_t x0 = w & m, x1 = (w >> 1) & m, x2 = (w >> 2) & m, x3 = (w >> 3) & m;
+    gc_n += (uint64_t) __builtin_popcountll((x1 ^ x2) & ~(x0 | x3));
+    at_n += (uint64_t) __builtin_popcountll((x0 ^ x3) & ~(x1 | x2));
+  }
+  acc += gc_n | (at_n << 32);
+  for (; i < nbytes; i++) acc += gcat_byte[p[i]];
+  if ((end - beg) & 1) acc += gcat_nibble[p[nbytes] >> 4];
+  return acc;
+}
+
 static void read_gc(const bam1_t *aln, int *at, int *gc) {
   const uint32_t *cigar = bam_get_cigar(aln);
   const uint8_t *seq = bam_get_seq(aln);
@@ -167,24 +219,18 @@ static void read_gc(const bam1_t *aln, int *at, int *gc) {
   static const int query[16] = {
   //M I D N  S H P =  X B ? ?  ? ? ? ?
     1,1,0,0, 0,0,0,1, 1,0,0,0, 0,0,0,0
-  };                         // A C G T N
-  static const int is_at[5] = { 1,0,0,1,0 };
-  static const int is_gc[5] = { 0,1,1,0,0 };
+  };
+  uint64_t acc = 0;
   // q is the offset into the stored sequence, so it only advances on ops that
-  // consume query bases (M, I, S, =, X). Advancing it on D/N/H/P as well used
-  // to shift every later base and could read past the end of the sequence.
+  // consume query bases (M, I, S, =, X).
   for (int k = 0, q = 0, b, op; k < aln->core.n_cigar; k++) {
     op = bam_cigar_op(cigar[k]);
     b = bam_cigar_oplen(cigar[k]);
-    if (query[op]) {
-      const int e = min(q + b, l_qseq);
-      for (int i = q; i < e; i++) {
-        *at += is_at[seq_nt16_int[bam_seqi(seq, i)]];
-        *gc += is_gc[seq_nt16_int[bam_seqi(seq, i)]];
-      }
-    }
+    if (query[op]) acc += gcat_range(seq, q, min(q + b, l_qseq));
     if (bam_cigar_type(op) & 1) q += b;
   }
+  *gc += (int) (acc & 0xffffffffu);
+  *at += (int) (acc >> 32);
 }
 
 static void add_read_to_tss(int32_t *tss, const int tss_size, int tss_offset, int qlen) {
@@ -757,8 +803,9 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
               }
               results->nucl_shared->mapqs[aln->core.qual]++;
               if ((at + gc + n) > 0) {
-                const double gc_frac = (double)(100 * gc) / (double)(at + gc + n); 
-                results->nucl_shared->read_gc[lround(gc_frac)]++;
+                // Integer form of lround(100 * gc / total), i.e. round half up.
+                const int64_t gc_t = (int64_t) at + gc + n;
+                results->nucl_shared->read_gc[(200 * (int64_t) gc + gc_t) / (2 * gc_t)]++;
               }
               results->nucl_shared->read_sizes[min(qlen, params->qhist_max)]++;
               if (!params->omit_depth) {
