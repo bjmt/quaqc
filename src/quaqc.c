@@ -575,7 +575,7 @@ static params_t *init_params(int argc, char **argv) {
   params->rg_tag    = DEFAULT_RG_TAG;
   params->tn5_fwd   = TN5_FORWARD_SHIFT;
   params->tn5_rev   = TN5_REVERSE_SHIFT;
-  params->peaks_max_gap = -1;  // -1 = derive from read length at call time.
+  params->peaks_max_gap = -1;  // -1 = DEFAULT_PEAKS_MAX_GAP.
   params->qerr      = true;
   params->threads   = DEFAULT_THREADS;
   return params;
@@ -1628,6 +1628,9 @@ static int quaqc_main(int argc, char *argv[]) {
   if (params->peaks_llocal == 0) params->peaks_llocal = DEFAULT_PEAKS_LLOCAL;
   if (params->peaks_qval == 0.0) params->peaks_qval = DEFAULT_PEAKS_QVAL;
 
+  // Before init_json(), so a bad input does not leave a truncated JSON file.
+  check_inputs(argv + optind, sample_count);
+
   time_t time_start = time(NULL);
 
   if (params->json != NULL && init_json(params)) {
@@ -1644,8 +1647,6 @@ static int quaqc_main(int argc, char *argv[]) {
     }
   }
   threads = alloc(sizeof(pthread_t) * params->threads);
-
-  check_inputs(argv + optind, sample_count);
 
   results = alloc(sizeof(*results) * params->threads);
   for (int i = 0; i < params->threads; i++) {

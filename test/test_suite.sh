@@ -1181,6 +1181,29 @@ test_omit_depth_genome_cov() {
   assert_eq "histogram" "$(jq_get "$d/out.json" "${depth}['depths_histogram']")" "None"
 }
 
+# --- Regression: JSON on a missing input, special characters, key types ---
+
+test_json_missing_input() {
+  local d="$1"
+  cp "$SHARED/basic_pe.bam"     "$d/b.bam"
+  cp "$SHARED/basic_pe.bam.bai" "$d/b.bam.bai"
+  "$QUAQC" -c -0 --json "$d/out.json" "$d/b.bam" "$d/missing.bam" >/dev/null 2>&1 && return 1
+  [ ! -e "$d/out.json" ] || { echo "  truncated JSON left behind" >&2; return 1; }
+}
+
+test_json_escaping_and_types() {
+  local d="$1"
+  cp "$SHARED/basic_pe.bam"     "$d/b.bam"
+  cp "$SHARED/basic_pe.bam.bai" "$d/b.bam.bai"
+  "$QUAQC" -0 -i 'a "b" \c' -e --bed-ins --bed-dir "$d" --json "$d/out.json" "$d/b.bam" >/dev/null || return 1
+  assert_eq "args" "$(jq_get "$d/out.json" "'a \"b\" \\\\c' in d['quaqc_args']")" "True" || return 1
+  local p="d['quaqc_params']"
+  assert_eq "bed_ins" "$(jq_get "$d/out.json" "${p}['bed_ins']")" "True" || return 1
+  assert_eq "save_filtered_bam" "$(jq_get "$d/out.json" "${p}['save_filtered_bam']")" "False" || return 1
+  assert_eq "peaks_max_gap" "$(jq_get "$d/out.json" "${p}['peaks_max_gap']")" "1" || return 1
+  assert_eq "max_bytes is int" "$(jq_get "$d/out.json" "type(d['quaqc_max_bytes']).__name__")" "int"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1311,6 +1334,8 @@ for t in \
   bed_ins_output \
   quant_with_target_and_blacklist \
   omit_depth_genome_cov \
+  json_missing_input \
+  json_escaping_and_types \
 ; do
   run_test "$t"
 done

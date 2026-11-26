@@ -315,6 +315,20 @@ static const char *json_esc(const char *s) {
   return buf;
 }
 
+// Escaped copy of s for a JSON string, without json_esc()'s length limit.
+static char *json_esc_dup(const char *s) {
+  char *out = alloc(2 * strlen(s) + 1);
+  size_t j = 0;
+  for (size_t i = 0; s[i]; i++) {
+    unsigned char c = (unsigned char) s[i];
+    if (c < 0x20) { out[j++] = '?'; continue; }
+    if (c == '"' || c == '\\') out[j++] = '\\';
+    out[j++] = s[i];
+  }
+  out[j] = '\0';
+  return out;
+}
+
 static bool use_gz = false;
 static union fjson_t {
   FILE   *f;
@@ -342,10 +356,9 @@ static union fjson_t {
 int init_json(const params_t *params) {
   char time_start_str[128];
   get_time(time(NULL), time_start_str);
-  char *CMD = paste_strings(params->argv + 1, params->flag_n);
-  for (int i = 0; i < strlen(CMD); i++) {
-    if (CMD[i] == '"') CMD[i] = '\'';
-  }
+  char *raw_cmd = paste_strings(params->argv + 1, params->flag_n);
+  char *CMD = json_esc_dup(raw_cmd);
+  free(raw_cmd);
   if (strlen(params->json) > 2 && strcmp(params->json + (strlen(params->json) - 3), ".gz") == 0) {
     use_gz = true;
   }
@@ -404,19 +417,34 @@ int init_json(const params_t *params) {
   fjson_write(fjson, "    \"use_dovetails\": %s,\n", strbool(params->use_dovetail));
   fjson_write(fjson, "    \"use_all\": %s,\n", strbool(params->use_all));
   fjson_write(fjson, "    \"no_quaqc_reports\": %s,\n", strbool(params->no_out));
-  fjson_write(fjson, "    \"save_as_json\": %s,\n", strbool(params->save));
+  fjson_write(fjson, "    \"save_filtered_bam\": %s,\n", strbool(params->save));
   fjson_write(fjson, "    \"omit_gc_stats\": %s,\n", strbool(params->omit_gc));
   fjson_write(fjson, "    \"omit_depth_stats\": %s,\n", strbool(params->omit_depth));
   fjson_write(fjson, "    \"bedGraph\": %s,\n", strbool(params->bedGraph));
   fjson_write(fjson, "    \"bedGraph_qlen\": %d,\n", params->bg_qlen);
   fjson_write(fjson, "    \"bedGraph_tn5\": %s,\n", strbool(params->bg_tn5));
   fjson_write(fjson, "    \"bed\": %s,\n", strbool(params->bed));
-  fjson_write(fjson, "    \"bed_ins\": %d,\n", params->bed_ins);
-  fjson_write(fjson, "    \"bed_tn5\": %d,\n", params->bed_tn5);
+  fjson_write(fjson, "    \"bed_ins\": %s,\n", strbool(params->bed_ins));
+  fjson_write(fjson, "    \"bed_tn5\": %s,\n", strbool(params->bed_tn5));
   fjson_write(fjson, "    \"quant\": %s,\n", strbool(params->quant_f != NULL));
   fjson_write(fjson, "    \"quant_ins\": %s,\n", strbool(params->quant_ins));
   fjson_write(fjson, "    \"quant_tn5\": %s,\n", strbool(params->quant_tn5));
   fjson_write(fjson, "    \"quant_pn\": %s,\n", strbool(params->quant_pn));
+  fjson_write(fjson, "    \"call_peaks\": %s,\n", strbool(params->call_peaks));
+  fjson_write(fjson, "    \"peaks_qscore\": %s,\n", strbool(params->peaks_qscore));
+  fjson_write(fjson, "    \"peaks_extsize\": %d,\n", params->peaks_extsize);
+  fjson_write(fjson, "    \"peaks_llocal\": %d,\n", params->peaks_llocal);
+  fjson_write(fjson, "    \"peaks_qval\": %g,\n", params->peaks_qval);
+  if (params->peaks_gsize > 0) {
+    fjson_write(fjson, "    \"peaks_gsize\": %"PRId64",\n", params->peaks_gsize);
+  } else {
+    fjson_write(fjson, "    \"peaks_gsize\": null,\n");
+  }
+  fjson_write(fjson, "    \"peaks_min_len\": %d,\n",
+      params->peaks_min_len > 0 ? params->peaks_min_len : params->peaks_extsize);
+  fjson_write(fjson, "    \"peaks_max_gap\": %d,\n",
+      params->peaks_max_gap >= 0 ? params->peaks_max_gap : DEFAULT_PEAKS_MAX_GAP);
+  fjson_write(fjson, "    \"peaks_split\": %g,\n", params->peaks_split_prom);
   fjson_write(fjson, "    \"tn5_fwd\": %d,\n", params->tn5_fwd);
   fjson_write(fjson, "    \"tn5_rev\": %d,\n", params->tn5_rev);
   fjson_write(fjson, "    \"fast_mode\": %s,\n", strbool(params->fast));
@@ -788,7 +816,7 @@ int finish_json(void) {
   get_time(time(NULL), time_end_str);
   long bytes = get_mem();
   fjson_write(fjson, "\n  ],\n  \"quaqc_time_end\": \"%s\",\n", time_end_str);
-  fjson_write(fjson, "  \"quaqc_max_bytes\": \"%ld\"\n}\n", bytes);
+  fjson_write(fjson, "  \"quaqc_max_bytes\": %ld\n}\n", bytes);
   if (use_gz && gzclose(fjson.gz) != Z_OK) {
     int e;
     warn("Failed to close JSON file: %s", gzerror(fjson.gz, &e));

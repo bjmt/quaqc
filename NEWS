@@ -55,7 +55,15 @@ CHANGES IN DEVELOPMENT VERSION
   (and its other fields null), rather than null altogether.
 
 * The layout of the JSON output (-J/--json) is now documented in
-  doc/json.md.
+  doc/json.md, and a few of its parameters have been tidied up: the peak
+  calling settings are now recorded, "save_as_json" (which was really about
+  --keep) is now "save_filtered_bam", "bed_ins" and "bed_tn5" are booleans
+  instead of 0/1, and "quaqc_max_bytes" is a number instead of a string.
+
+* Fixed invalid JSON when an option value contained a backslash, and quotes
+  in the recorded command line are now kept rather than swapped for single
+  quotes. A missing input BAM also no longer leaves behind a truncated JSON
+  file.
 
 * Editing a header file now rebuilds every object that includes it (the
   Makefile previously only tracked the .c files, which could silently leave

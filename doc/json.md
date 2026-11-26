@@ -8,9 +8,11 @@ name ends in `.gz`, and `-J-` writes it to standard output instead. (The
 companion R package [quaqcr](https://github.com/bjmt/quaqcr) can read these
 files directly.)
 
-Note that if quaqc stops because of an error, the JSON file can be left
-incomplete. Use `-c/--continue` to have samples which fail recorded as such
-(see below) and the rest of the run carry on.
+Note that if quaqc stops because a sample triggers an error, the JSON file can
+be left incomplete. Use `-c/--continue` to have samples which fail recorded as
+such (see below) and the rest of the run carry on. (Problems with the input
+files themselves, such as a missing BAM, are caught before the JSON file is
+created.)
 
 ## Top level
 
@@ -23,7 +25,7 @@ incomplete. Use `-c/--continue` to have samples which fail recorded as such
   "quaqc_params": { ... },
   "quaqc_reports": [ { ... }, { ... } ],
   "quaqc_time_end": "2026-11-26 12:07:58 GMT",
-  "quaqc_max_bytes": "3473408"
+  "quaqc_max_bytes": 3473408
 }
 ```
 
@@ -31,17 +33,17 @@ incomplete. Use `-c/--continue` to have samples which fail recorded as such
 | --- | --- |
 | `quaqc_version` | Version of quaqc used. |
 | `quaqc_run_title` | Title given with `-i/--title` (empty if none). |
-| `quaqc_args` | The command line options, minus the BAM files (double quotes are swapped for single ones). |
+| `quaqc_args` | The command line options, minus the BAM files. |
 | `quaqc_time_start`, `quaqc_time_end` | When the run started and finished. |
 | `quaqc_params` | The settings used for the run (see below). |
 | `quaqc_reports` | One entry per sample (see below). |
-| `quaqc_max_bytes` | Peak memory usage in bytes, as a string. |
+| `quaqc_max_bytes` | Peak memory usage in bytes. |
 
 ## quaqc_params
 
 These reflect the final settings after any presets (`--fast`, `--lenient`,
 `--nfr` and so on) have been applied. Every value is a number or a boolean,
-except `read_groups_tag`.
+except `read_groups_tag` (a string) and `peaks_gsize` (which can be null).
 
 | Key | Option |
 | --- | --- |
@@ -66,19 +68,21 @@ except `read_groups_tag`.
 | `use_dovetails` | `-D/--use-dovetails` |
 | `use_all` | `-A/--use-all` |
 | `no_quaqc_reports` | `-0/--no-output` |
-| `save_as_json` | `-S/--keep` (despite the name, this is whether a filtered BAM was saved). |
+| `save_filtered_bam` | `-S/--keep` |
 | `omit_gc_stats`, `omit_depth_stats` | `--omit-gc`, `--omit-depth` |
 | `bedGraph`, `bedGraph_qlen`, `bedGraph_tn5` | `-B/--bedGraph`, `--bedGraph-qlen`, `--bedGraph-tn5` |
-| `bed`, `bed_ins`, `bed_tn5` | `-e/--bed`, `--bed-ins`, `--bed-tn5` (the last two are written as 0 or 1 rather than booleans). |
+| `bed`, `bed_ins`, `bed_tn5` | `-e/--bed`, `--bed-ins`, `--bed-tn5` |
 | `quant`, `quant_ins`, `quant_tn5`, `quant_pn` | `-Q/--quant`, `--quant-ins`, `--quant-tn5`, `--quant-pn` |
+| `call_peaks`, `peaks_qscore` | `--call-peaks`, `--peaks-qscore` |
+| `peaks_extsize`, `peaks_llocal`, `peaks_qval` | `--peaks-extsize`, `--peaks-llocal`, `--peaks-qval` |
+| `peaks_gsize` | `--peaks-gsize`, or null when the effective nuclear genome size is used. |
+| `peaks_min_len`, `peaks_max_gap` | `--peaks-min-len`, `--peaks-max-gap` (the values actually used, defaults included). |
+| `peaks_split` | `--peaks-split` (0 when not splitting). |
 | `tn5_fwd`, `tn5_rev` | `--tn5-fwd`, `--tn5-rev` |
 | `fast_mode`, `low_mem_mode`, `lenient_mode`, `strict_mode`, `nfr_mode`, `nbr_mode`, `footprint_mode`, `chip_mode` | Whether each preset was used. |
 | `quit_on_sample_error` | `false` if `-c/--continue` was used. |
 | `verbose`, `very_verbose` | `-v/--verbose` (given once or twice). |
 | `threads_n` | `-j/--threads`, as requested. |
-
-(The peak calling options, i.e. `--call-peaks` and friends, are not currently
-recorded here.)
 
 ## quaqc_reports
 
