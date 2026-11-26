@@ -151,7 +151,7 @@ These are all calculated from the nuclear reads which pass every filter.
 | --- | --- |
 | `alignment` | `passing_filters`, then `size_average`, `size_min`, `size_1st_pctile`, `size_sd`, `size_99th_pctile`, `size_max` and `size_histogram`. The size is that of the aligned part of the read (so soft-clipped bases are not included). |
 | `fragment` | The same keys, for fragment sizes (from the template length of properly paired reads, counted once per pair), plus the size class fractions (`nucleosome_free_fraction`, `mononucleosome_fraction`, `dinucleosome_fraction`, `trinucleosome_fraction`) and `mono_to_nfr_ratio`. |
-| `library_complexity` | `fragments`, `distinct`, `nrf`, `pbc1` and `pbc2`, from fragment positions (duplicate flags are ignored). |
+| `library_complexity` | `fragments`, `distinct`, `nrf`, `pbc1` and `pbc2`, from fragment positions (duplicate flags are ignored), within each barcode with `--frags` or `--sc`. |
 | `mapq` | `no_mapq_n` (alignments with a MAPQ of 255, i.e. unavailable), then `score_average`, `score_min`, `score_1st_pctile`, `score_sd`, `score_99th_pctile`, `score_max` and `score_histogram`. The scores exclude MAPQ 255, though the histogram includes it. |
 | `depth` | `genome_cov` (fraction of the effective nuclear genome with a depth of at least 1), `read_depth_average`, `depths_min`, `depths_1st_pctile`, `depths_sd`, `depths_99th_pctile`, `depths_max` and `depths_histogram` (positions per depth). |
 | `gc` | `pct_average` (GC content of all aligned bases, as a percentage), then `pct_min`, `pct_1st_pctile`, `pct_sd`, `pct_99th_pctile`, `pct_max` and `pct_histogram` (alignments per GC percentage, rounded to the nearest whole number). |

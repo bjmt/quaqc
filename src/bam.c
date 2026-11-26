@@ -130,11 +130,27 @@ static inline bool passes_filters(const bam1_t *aln, const hts_pos_t qlen, const
 }
 
 // ENCODE-style NRF/PBC1/PBC2. Keys: (start, end) per PE fragment via its
-// leftmost mate, (start, end, strand) per SE read; they arrive grouped by start.
+// leftmost mate, (start, end, strand) per SE read, plus a barcode hash when
+// barcodes are used (--frags, --sc); they arrive grouped by start.
+typedef struct { int64_t b; uint64_t h; } cx_key_t;
+
 typedef struct {
   hts_pos_t a;
-  int64_t *b, n, m;
+  cx_key_t *k;
+  int64_t n, m;
 } cx_group_t;
+
+static inline bool cx_lt(const cx_key_t x, const cx_key_t y) {
+  return x.b < y.b || (x.b == y.b && x.h < y.h);
+}
+
+// FNV-1a; 0 for no barcode.
+static inline uint64_t bc_hash(const char *s) {
+  if (s == NULL) return 0;
+  uint64_t h = 14695981039346656037ULL;
+  for (; *s; s++) h = (h ^ (unsigned char) *s) * 1099511628211ULL;
+  return h;
+}
 
 static inline void cx_flush(cx_group_t *g, globals_t *gl) {
   if (g->n == 1) {
@@ -143,12 +159,12 @@ static inline void cx_flush(cx_group_t *g, globals_t *gl) {
     return;
   }
   for (int64_t i = 1; i < g->n; i++) {
-    const int64_t v = g->b[i]; int64_t j = i;
-    while (j > 0 && g->b[j - 1] > v) { g->b[j] = g->b[j - 1]; j--; }
-    g->b[j] = v;
+    const cx_key_t v = g->k[i]; int64_t j = i;
+    while (j > 0 && cx_lt(v, g->k[j - 1])) { g->k[j] = g->k[j - 1]; j--; }
+    g->k[j] = v;
   }
   for (int64_t i = 0, j; i < g->n; i = j) {
-    for (j = i + 1; j < g->n && g->b[j] == g->b[i]; j++);
+    for (j = i + 1; j < g->n && g->k[j].b == g->k[i].b && g->k[j].h == g->k[i].h; j++);
     gl->cx_distinct++;
     if (j - i == 1) gl->cx_m1++;
     else if (j - i == 2) gl->cx_m2++;
@@ -157,7 +173,8 @@ static inline void cx_flush(cx_group_t *g, globals_t *gl) {
   g->n = 0;
 }
 
-static inline void cx_add(cx_group_t *g, globals_t *gl, const bam1_t *aln, const hts_pos_t qend) {
+static inline void cx_add(cx_group_t *g, globals_t *gl, const bam1_t *aln, const hts_pos_t qend,
+    const uint64_t bch) {
   int64_t b;
   if ((aln->core.flag & BAM_FPAIRED) != 0) {
     if (!is_proper_mate(aln)) return;
@@ -173,11 +190,13 @@ static inline void cx_add(cx_group_t *g, globals_t *gl, const bam1_t *aln, const
   }
   if (g->n == g->m) {
     g->m = g->m ? 2 * g->m : 64;
-    int64_t *p = realloc(g->b, g->m * sizeof(int64_t));
+    cx_key_t *p = realloc(g->k, g->m * sizeof(cx_key_t));
     if (p == NULL) quit("Out of memory.");
-    g->b = p;
+    g->k = p;
   }
-  g->b[g->n++] = b;
+  g->k[g->n].b = b;
+  g->k[g->n].h = bch;
+  g->n++;
 }
 
 static hts_pos_t bases_covered(const bam1_t *b) {
@@ -662,11 +681,9 @@ static void sc_destroy(sc_t *sc) {
   free(sc);
 }
 
-// The read's barcode entry, or NULL if it has none or fails -r/-R.
-static sc_cell_t *sc_cell(sc_t *sc, const bam1_t *aln, const params_t *params) {
+// The read's barcode entry, or NULL if it has none (bc) or fails -r/-R.
+static sc_cell_t *sc_cell(sc_t *sc, const bam1_t *aln, const char *bc, const params_t *params) {
   if (!use_rg(aln, params)) return NULL;
-  uint8_t *p = bam_aux_get(aln, params->sc_tag);
-  const char *bc = p != NULL ? bam_aux2Z(p) : NULL;
   if (bc == NULL) {
     sc->untagged++;
     return NULL;
@@ -1014,14 +1031,19 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
         qlen = bases_covered(aln);
 
         calc_flag_stats(aln, stats);
-        sc_cell_t *cell = sc != NULL ? sc_cell(sc, aln, params) : NULL;
+        const char *bc = NULL;
+        if (params->sc || params->frags) {
+          uint8_t *bcp = bam_aux_get(aln, params->sc_tag);
+          if (bcp != NULL) bc = bam_aux2Z(bcp);
+        }
+        sc_cell_t *cell = sc != NULL ? sc_cell(sc, aln, bc, params) : NULL;
 
         // Post-filter stats
 
         if (likely(read_is_visible(aln, tlist_c, blist_c, qend, params))) {
           // Library complexity ignores the duplicate filter.
           const bool pass_nodup = passes_filters_core(aln, qlen, params, false);
-          if (stats->type == SEQ_NUCL && pass_nodup) cx_add(&cx, results->nucl_shared, aln, qend);
+          if (stats->type == SEQ_NUCL && pass_nodup) cx_add(&cx, results->nucl_shared, aln, qend, bc_hash(bc));
           if (likely(pass_nodup && (params->use_all || params->use_dups || (aln->core.flag & BAM_FDUP) == 0))) {
             stats->filt_n++; results->r_filt++;
             if (cell != NULL) {
@@ -1326,7 +1348,7 @@ run_quaqc_end:
 
   if (itr != NULL) sam_itr_destroy(itr);
   peak_cuts_destroy(peak_cuts);
-  free(cx.b);
+  free(cx.k);
   sc_destroy(sc);
   frags_close(fr);
   free(stats_tid);

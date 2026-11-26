@@ -62,7 +62,8 @@ CHANGES IN DEVELOPMENT VERSION
 * Fixed a crash on exit when read groups were given with -r/--rg-names.
 
 * Added ENCODE library complexity metrics (NRF, PBC1, PBC2), computed from
-  fragment positions rather than duplicate flags.
+  fragment positions rather than duplicate flags (and within each barcode
+  with --frags or --sc).
 
 * Added nucleosome size classes for fragments (as in ATACseqQC).
 

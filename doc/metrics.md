@@ -182,7 +182,8 @@ usually shows a clear nucleosome ladder.
 ```
 
 The ENCODE library complexity metrics, from fragment positions (duplicate
-flags are ignored). ENCODE's targets (NRF and PBC1 above 0.9, PBC2 above 3)
+flags are ignored). With barcodes (`--frags` or `--sc`), fragments are only
+copies of each other within the same barcode. ENCODE's targets (NRF and PBC1 above 0.9, PBC2 above 3)
 were set for mammalian data, and often do not hold for plant genomes.
 
 ```

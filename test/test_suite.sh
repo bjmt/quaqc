@@ -1316,6 +1316,19 @@ test_frags_basic() {
   assert_eq "barcodes" "$(gzip -dc "$d/f.barcodes.tsv.gz" | tail -n +2 | cut -f1-5 | tr '\t\n' ' ;')" "X-1 8 6 3 2;Y-1 2 2 1 0;"
 }
 
+test_frags_complexity_by_barcode() {
+  local d="$1"
+  # The same fragment in two barcodes is not a duplicate; count 3 is.
+  printf 'chrA	100	300	X-1	3
+chrA	100	300	Y-1	1
+' > "$d/f.tsv"
+  printf 'chrA	1000
+' > "$d/sizes.txt"
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" --json "$d/out.json" "$d/f.tsv" >/dev/null || return 1
+  local lc="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['library_complexity']"
+  assert_eq "complexity" "$(jq_get "$d/out.json" "(${lc}['fragments'], ${lc}['distinct'], ${lc}['pbc1'])")" "(4, 2, 0.5)"
+}
+
 test_frags_inferred_sizes() {
   local d="$1"
   _frags_fixture > "$d/f.tsv"
@@ -1492,6 +1505,7 @@ for t in \
   sc_table \
   rg_names_exit \
   frags_basic \
+  frags_complexity_by_barcode \
   frags_inferred_sizes \
   frags_unsorted \
   frags_matches_bam \
