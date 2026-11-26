@@ -29,9 +29,15 @@
 #define INIT_HIST_SIZE            64
 #define BEDGRAPH_MAX_READ_SIZE   300
 
+// A ring buffer over a window of positions [beg, beg + size). For read depths
+// and bedGraphs it holds a difference array: each covered block [s, e) adds +1
+// at s and -1 at e, and the actual depth is the running sum, carried in run
+// as the window is flushed. That makes adding a read O(CIGAR ops) instead of
+// O(read length). For BED insertions it holds plain per-position counts.
 typedef struct depths_t {
   hts_pos_t beg, end;
   int64_t size;
+  int64_t run;
   int64_t *hist;
 } depths_t;
 
@@ -101,16 +107,33 @@ static inline void grow_depths(depths_t *d, const int64_t size) {
   d->hist = hist;
 }
 
+// Move the depths of positions [d->beg, upto) into the histogram and advance
+// the window to upto. Every -1 sits at or before d->end, so the running depth
+// is back to zero past d->end and the rest of a gap is counted in one step.
+static inline void flush_depths(depths_t *d, const hts_pos_t upto, int64_t *hist, const int depths_max) {
+  const int64_t mask = d->size - 1;
+  const hts_pos_t lim = min(upto, d->end + 1);
+  int64_t run = d->run;
+  hts_pos_t i = d->beg;
+  for (int64_t j; i < lim; i++) {
+    j = i & mask;
+    run += d->hist[j];
+    d->hist[j] = 0;
+    hist[min(run, depths_max)]++;
+  }
+  if (i < upto) hist[0] += upto - i;
+  d->run = run;
+  d->beg = upto;
+}
+
 void purge_and_reset_depths(void *depths, int64_t *hist, const int depths_max) {
   depths_t *d = (depths_t *) depths;
-#ifdef DEBUG0
-  print_depths(depths);
-#endif
-  for (int64_t j, i = d->beg; i < d->end; i++) {
-    j = i & (d->size - 1);
-    hist[min(d->hist[j], depths_max)]++;
-    d->hist[j] = 0;
+  // Positions [beg, end) are counted; the -1 left at end itself is dropped.
+  if (d->end >= 0) {
+    if (d->end > d->beg) flush_depths(d, d->end, hist, depths_max);
+    d->hist[d->end & (d->size - 1)] = 0;
   }
+  d->run = 0;
   d->beg = 0;
   d->end = -1;
 #ifdef DEBUG0
@@ -196,36 +219,24 @@ void add_read_to_depths(const bam1_t *aln, const hts_pos_t qend, void *depths, i
   const hts_pos_t beg = aln->core.pos, qlen = 1 + qend - aln->core.pos;
   const uint32_t *cigar = bam_get_cigar(aln);
   depths_t *d = (depths_t *) depths;
-  if (beg > d->beg) {
-    // I think this still works when the gap between reads is greater than the size of the
-    // buffer, since it is zeroed as it travels along the ring buffer and loops to just zeros.
-    for (int64_t j, i = d->beg; i < beg; i++) {
-      j = i & (d->size - 1);
-      hist[min(d->hist[j], depths_max)]++;
-      d->hist[j] = 0; 
-    }
-    d->beg = beg;
-#ifdef DEBUG0
-    print_hist(hist, depths_max);
-#endif
-  }
+  if (beg > d->beg) flush_depths(d, beg, hist, depths_max);
+  // The -1 for the last block lands on qend, so the window must hold qlen
+  // positions starting at beg.
   if (qlen > d->size) grow_depths(d, qlen);
   if (qend > d->end) d->end = qend;
   static const int query[16] = {
   //M I D N  S H P =  X B ? ?  ? ? ? ?
     1,0,0,0, 0,0,0,1, 1,0,0,0, 0,0,0,0
   };
+  const int64_t mask = d->size - 1;
   // r is the offset from the alignment start on the reference, so it only
-  // advances on ops that consume reference bases (M, D, N, =, X). Advancing it
-  // on S/I/H/P as well used to shift the read's depth to the right, past qend,
-  // where some of it was never counted.
+  // advances on ops that consume reference bases (M, D, N, =, X).
   for (int k = 0, r = 0, b, op; k < aln->core.n_cigar; k++) {
     op = bam_cigar_op(cigar[k]);
     b = bam_cigar_oplen(cigar[k]);
-    if (query[op]) {
-      for (int64_t i = (int64_t) r; i < (int64_t) (r + b); i++) {
-        d->hist[(d->beg + i) & (d->size - 1)]++;
-      }
+    if (query[op] && b > 0) {
+      d->hist[(beg + r) & mask]++;
+      d->hist[(beg + r + b) & mask]--;
     }
     if (bam_cigar_type(op) & 2) r += b;
   }
@@ -233,4 +244,3 @@ void add_read_to_depths(const bam1_t *aln, const hts_pos_t qend, void *depths, i
   print_depths(depths);
 #endif
 }
-
