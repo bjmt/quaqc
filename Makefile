@@ -108,20 +108,26 @@ clean/libhts:
 	$(MAKE) -C $(HTSDIR) clean
 
 clean/quaqc:
-	-rm -f ./src/*.o
+	-rm -f ./src/*.o ./src/*.d
 	-rm -f ./quaqc
 
 clean: clean/libz clean/libhts clean/quaqc
 
 mostlyclean/quaqc:
-	-rm -f ./src/*.o
+	-rm -f ./src/*.o ./src/*.d
 
 mostlyclean: clean/libz clean/libhts mostlyclean/quaqc
 
+# -MMD -MP write a src/*.d file next to each object listing the headers it
+# includes, so editing a header (e.g. a struct in quaqc.h) rebuilds every
+# object that uses it. They live in the rule rather than CFLAGS so that they
+# still apply when CFLAGS is overridden on the command line.
 src/%.o: src/%.c
-	$(CC) $(CFLAGS) -c $^ -o $@
+	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
 objects := $(patsubst %.c,%.o,$(wildcard src/*.c))
+
+-include $(objects:.o=.d)
 
 quaqc: $(objects)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(objects) -o $@ $(HTSLIB) $(ZLIB) $(LDLIBS) 
