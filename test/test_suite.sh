@@ -6,6 +6,7 @@
 set -uo pipefail
 
 QUAQC=$(cd "$(dirname "$0")/.." && pwd)/quaqc
+TESTDIR=$(cd "$(dirname "$0")" && pwd)
 TMPROOT=$(mktemp -d /tmp/quaqc_suite_XXXXX)
 PASS=0; FAIL=0
 
@@ -1102,6 +1103,73 @@ for k in range(300): print('chr1\t%d\t%d' % (10000 + 300 * k, 10050 + 300 * k))
     "d['quaqc_reports'][0]['report']['unfiltered_read_stats']['total']['blacklisted']")" "1"
 }
 
+# --- Thread pool, --low-mem peaks, --bed-ins and --quant with -t/-b ---
+
+# Decompressed/decoded contents of every output in a directory, in name order.
+_outputs_digest() {
+  local d="$1" f
+  for f in $(ls "$d" | sort); do
+    case "$f" in
+      *.bam) samtools view "$d/$f" ;;
+      *.gz)  gzip -dc "$d/$f" ;;
+      *.txt) awk 'NR > 11' "$d/$f" ;;
+    esac
+  done | cksum
+}
+
+test_thread_pool_same_output() {
+  local d="$1"
+  mkdir -p "$d/j1" "$d/j4"
+  for j in 1 4; do
+    "$QUAQC" -j "$j" -S -B -e --call-peaks --peaks-qscore -o "$d/j$j" -k "$d/j$j" \
+      --bedGraph-dir "$d/j$j" --bed-dir "$d/j$j" --peaks-dir "$d/j$j" \
+      "$TESTDIR/reads.bam" >/dev/null || return 1
+  done
+  assert_eq "outputs -j 1 vs -j 4" "$(_outputs_digest "$d/j4")" "$(_outputs_digest "$d/j1")"
+}
+
+test_lowmem_peaks_same() {
+  local d="$1"
+  mkdir -p "$d/def" "$d/low"
+  "$QUAQC" -0 --call-peaks --peaks-qscore --peaks-dir "$d/def" "$TESTDIR/reads.bam" >/dev/null || return 1
+  "$QUAQC" -0 --low-mem --call-peaks --peaks-qscore --peaks-dir "$d/low" "$TESTDIR/reads.bam" >/dev/null || return 1
+  assert_file_exists "$d/def/reads.narrowPeak.gz" || return 1
+  assert_eq "peaks default vs --low-mem" "$(_outputs_digest "$d/low")" "$(_outputs_digest "$d/def")"
+}
+
+test_bed_ins_output() {
+  local d="$1"
+  # Forward read at 0-based 100, reverse read spanning 0-based [300,350).
+  {
+    chr_header chr1 1000
+    se_read f1 chr1 101 50 42 0
+    se_read r1 chr1 301 50 42 16
+  } | make_bam "$d/ins.bam"
+  "$QUAQC" -0 --bed --bed-ins --bed-dir "$d" "$d/ins.bam" >/dev/null || return 1
+  assert_eq "insertions" "$(gzip -dc "$d/ins.bed.gz" | tr '\t\n' ' ;')" "chr1 100 101;chr1 349 350;" || return 1
+  "$QUAQC" -0 --bed --bed-ins --bed-tn5 --bed-dir "$d" "$d/ins.bam" >/dev/null || return 1
+  assert_eq "insertions, Tn5" "$(gzip -dc "$d/ins.bed.gz" | tr '\t\n' ' ;')" "chr1 104 105;chr1 345 346;"
+}
+
+test_quant_with_target_and_blacklist() {
+  local d="$1"
+  {
+    chr_header chr1 5000
+    for p in 101 201 1001 1101; do se_read "r$p" chr1 "$p" 50 42; done
+  } | make_bam "$d/q.bam"
+  printf 'chr1\t100\t300\tpk1\nchr1\t1000\t1200\tpk2\n' > "$d/peaks.bed"
+  printf 'chr1\t0\t500\n' > "$d/region.bed"
+  printf 'chr1\t900\t1300\n' > "$d/black.bed"
+  # Only the pk1 reads are inside the target list / outside the blacklist.
+  "$QUAQC" -0 --peaks "$d/peaks.bed" --quant "$d/t.tsv" -t "$d/region.bed" "$d/q.bam" >/dev/null || return 1
+  "$QUAQC" -0 --peaks "$d/peaks.bed" --quant "$d/b.tsv" -b "$d/black.bed" "$d/q.bam" >/dev/null || return 1
+  local f
+  for f in t b; do
+    assert_eq "$f: pk1" "$(awk '$1 == "pk1" {print $2}' "$d/$f.tsv")" "2" || return 1
+    assert_eq "$f: pk2" "$(awk '$1 == "pk2" {print $2}' "$d/$f.tsv")" "0" || return 1
+  done
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1227,6 +1295,10 @@ for t in \
   quant_peak_free_chrom \
   quant_short_flag \
   blacklist_merged_intervals \
+  thread_pool_same_output \
+  lowmem_peaks_same \
+  bed_ins_output \
+  quant_with_target_and_blacklist \
 ; do
   run_test "$t"
 done
