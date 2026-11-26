@@ -25,7 +25,7 @@
 #include <time.h>
 #include "htslib/hts.h"
 
-#define QUAQC_VERSION  "1.7"
+#define QUAQC_VERSION  "1.7-dev"
 #define QUAQC_YEAR    "2026"
 
 // Command line & other defaults -------------------------------------------------
