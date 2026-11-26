@@ -35,6 +35,7 @@
 #include "output.h"
 #include "peaks.h"
 #include "bgzio.h"
+#include "frags.h"
 #include "htslib/khash.h"
 
 // Chimeric reads: one primary fragment, the rest supplementary (0x800).
@@ -800,7 +801,7 @@ hts_pos_t quaqc_insertion_site(const bam1_t *aln, const hts_pos_t qend,
 
 // quaqc_run ----------------------------------------------------------------------
 
-void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t *quant, const int file_index) {
+void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t *params, quant_t *quant, const int file_index) {
 
   results->time_start = time(NULL);
   time_t time_start = time(NULL);
@@ -819,27 +820,34 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
   sc_t *sc = params->sc ? sc_init() : NULL;
   hts_pos_t *sc_tss = NULL;
   int sc_tss_n = 0, sc_tss_m = 0;
+  frags_t *fr = NULL;
+  stats_t **stats_tid = NULL;
+  bool *visited = NULL;
 
   if (params->bedGraph) {
     bedGraph = init_bedGraph(params);
-    bedGraph_f = init_bedGraph_f(bam->fn, params);
+    bedGraph_f = init_bedGraph_f(fn, params);
   }
 
   if (params->bed) {
     bed = params->bed_ins ? init_bed() : NULL;
-    bed_f = init_bed_f(bam->fn, params);
+    bed_f = init_bed_f(fn, params);
   }
 
-  hdr = sam_hdr_read(bam);
+  if (bam != NULL) {
+    hdr = sam_hdr_read(bam);
+  } else {
+    fr = frags_open(fn, params, &hdr);
+  }
   if (hdr == NULL) {
-    error(params->qerr, "Failed to open header: %s", bam->fn);
+    error(params->qerr, "Failed to open header: %s", fn);
     goto run_quaqc_end;
   }
   // Check read groups if necessary.
-  if (params->trg != NULL && strcmp("RG", params->rg_tag) == 0) {
+  if (bam != NULL && params->trg != NULL && strcmp("RG", params->rg_tag) == 0) {
     int rg_n = sam_hdr_count_lines(hdr, "RG");
     if (rg_n < 1) {
-      error(params->qerr, "No read group info in header for file '%s'.", bam->fn);
+      error(params->qerr, "No read group info in header for file '%s'.", fn);
       goto run_quaqc_end;
     }
     kstring_t hdr_line = { 0, 0, NULL };
@@ -852,36 +860,38 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
     }
     ks_free(&hdr_line);
     if (rg_trg_n == 0) {
-      error(params->qerr, "No target read groups in header for file '%s'.", bam->fn);
+      error(params->qerr, "No target read groups in header for file '%s'.", fn);
       goto run_quaqc_end;
     }
   }
   aln = bam_init1();
 
   if (!hdr->n_targets) {
-    if (!bam->fn_aux) {
-      error(params->qerr, "Missing header for file '%s'.", bam->fn);
+    if (bam == NULL || !bam->fn_aux) {
+      error(params->qerr, "Missing header for file '%s'.", fn);
     } else {
-      error(params->qerr, "Missing header or bad chrom.sizes for file '%s'.", bam->fn);
+      error(params->qerr, "Missing header or bad chrom.sizes for file '%s'.", fn);
     }
     goto run_quaqc_end;
   }
 
   if (params->save) {
-    filt_bam = init_filtered_bam(hdr, bam->fn, params);
+    filt_bam = init_filtered_bam(hdr, fn, params);
     if (filt_bam == NULL) {
       warn("Giving up on creating new BAM for this sample, continuing with QC.");
     }
   }
 
   results->seq_n = hdr->n_targets;
-  results->r_unmapped += hts_idx_get_n_no_coor(bam->idx);
-  for (uint64_t i = 0, m, u; i < hdr->n_targets; i++) {
-    hts_idx_get_stat(bam->idx, i, &m, &u);
-    results->r_mapped   += (int64_t) m;
-    results->r_unmapped += (int64_t) u;
+  if (bam != NULL) {
+    results->r_unmapped += hts_idx_get_n_no_coor(bam->idx);
+    for (uint64_t i = 0, m, u; i < hdr->n_targets; i++) {
+      hts_idx_get_stat(bam->idx, i, &m, &u);
+      results->r_mapped   += (int64_t) m;
+      results->r_unmapped += (int64_t) u;
+    }
+    results->r_total = results->r_mapped + results->r_unmapped;
   }
-  results->r_total = results->r_mapped + results->r_unmapped;
 
   init_stats_list(results, hdr, params);
   results->seq_names = alloc(sizeof(char *) * hdr->n_targets);
@@ -890,8 +900,14 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
     if (results->seq_names[i] == NULL) quit("Out of memory.");
   }
 
-  // Record insertion sites for --call-peaks so it need not re-read the BAM.
-  if (params->call_peaks && !params->low_mem) peak_cuts = peak_cuts_init(hdr);
+  // Record insertion sites for --call-peaks so it need not re-read the BAM
+  // (always with --frags, which cannot be re-read by sequence).
+  if (params->call_peaks && (!params->low_mem || fr != NULL)) peak_cuts = peak_cuts_init(hdr);
+
+  stats_tid = alloc(sizeof(stats_t *) * hdr->n_targets);
+  visited = alloc(sizeof(bool) * hdr->n_targets);
+  for (stats_t *s = results->seqs; s != NULL; s = s->next) stats_tid[s->id] = s;
+  int64_t frags_unused = 0;
 
   const hts_pos_t tn5_fwd = params->tn5_shift ? params->tn5_fwd : 0;
   const hts_pos_t tn5_rev = params->tn5_shift ? params->tn5_rev : 0;
@@ -905,13 +921,28 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
   int64_t proc_n = 0, quant_peak_index;
   hts_pos_t qend, qlen, flen, last_start, last_end, tss_qbeg, tss_qend, bg_qbeg0, bg_qbeg, bg_qend;
   hts_pos_t quant_beg, quant_end, bed_qbeg, bed_qend;
-  stats_t *stats = results->seqs;
-  for (int64_t i = 0; i < hdr->n_targets; i++) {
-    itr = sam_itr_querys(bam->idx, hdr, hdr->target_name[i]);
-    if (itr == NULL) {
-      error(params->qerr, "Failed to iterate over input: %s", bam->fn);
-      goto run_quaqc_end;
+  stats_t *stats;
+  // Sequences in header order, or for --frags in the order they appear in
+  // the file (then any without fragments).
+  for (int64_t k = 0, i; k < hdr->n_targets; k++) {
+    i = k;
+    if (fr != NULL) {
+      const int t = frags_next_tid(fr);
+      if (t == -2) goto run_quaqc_end;
+      if (t >= 0) {
+        i = t;
+      } else {
+        for (i = 0; visited[i]; i++);
+      }
+    } else {
+      itr = sam_itr_querys(bam->idx, hdr, hdr->target_name[i]);
+      if (itr == NULL) {
+        error(params->qerr, "Failed to iterate over input: %s", fn);
+        goto run_quaqc_end;
+      }
     }
+    visited[i] = true;
+    stats = stats_tid[i];
     last_start = last_end = 0;
 
     results->seq_sum += stats->size;
@@ -971,12 +1002,12 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
       }
       // Matches the chromosomes quaqc_call_peaks() scores.
       const bool keep_cuts = peak_cuts != NULL && stats->type == SEQ_NUCL && stats->actual > 0;
-      while ((itr_ret = sam_itr_next(bam, itr, aln)) >= 0) {
+      while ((itr_ret = fr != NULL ? frags_next(fr, i, aln) : sam_itr_next(bam, itr, aln)) >= 0) {
         if (unlikely((aln->core.flag & BAM_FUNMAP) != 0)) continue;
         proc_n++; stats->reads_n++; results->r_seen++;
 
         if (proc_n % 10000000 == 0) {
-          vvmsg("... %s: processed %'"PRId64" M reads, %.1f%% passing filters\n", bam->fn, proc_n / 1000000, 100.0 * (double)results->r_filt / (double)(proc_n - 1));
+          vvmsg("... %s: processed %'"PRId64" M reads, %.1f%% passing filters\n", fn, proc_n / 1000000, 100.0 * (double)results->r_filt / (double)(proc_n - 1));
         }
 
         qend = bam_endpos(aln); // Half open!!!
@@ -1025,7 +1056,10 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
             }
 
             if (params->peaks != NULL) {
-              const int in_peak = bed_chr_overlap(peaks_c, aln->core.pos, qend);
+              // A --frags read spans its whole fragment, so use its cut site.
+              const hts_pos_t ins = fr != NULL ? quaqc_insertion_site(aln, qend, hdr->target_len[i], params) : -1;
+              const int in_peak = fr != NULL ? bed_chr_overlap(peaks_c, ins, ins + 1)
+                : bed_chr_overlap(peaks_c, aln->core.pos, qend);
               stats->rip_n += in_peak;
               if (cell != NULL && stats->type == SEQ_NUCL) cell->rip += in_peak;
             }
@@ -1076,10 +1110,12 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
                 results->nucl_shared->read_gc[(200 * (int64_t) gc + gc_t) / (2 * gc_t)]++;
               }
               results->nucl_shared->read_sizes[min(qlen, params->qhist_max)]++;
-              if (!params->omit_depth) {
+              // A --frags fragment is a pair of reads spanning it; count it once.
+              const bool frag_mate2 = fr != NULL && (aln->core.flag & BAM_FREAD2) != 0;
+              if (!params->omit_depth && !frag_mate2) {
                 add_read_to_depths(aln, qend, depths, results->nucl_shared->depths, params->depth_max);
               }
-              if (bedGraph_f != NULL) {
+              if (bedGraph_f != NULL && !(frag_mate2 && params->bg_qlen == 0)) {
                 if (params->bg_qlen == 0) {
                   bg_qbeg = aln->core.pos + bg_tn5_fwd;
                   bg_qbeg0 = bg_qbeg;
@@ -1175,7 +1211,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
         } // END: if (likely(read_is_visible(aln, hdr->target_name[i], qend, params))) {
       } // END: while ((itr_ret = sam_itr_next(bam, itr, aln)) >= 0)
       if (itr_ret < -1) {
-        error(params->qerr, "Encountered error reading sample '%s'.", bam->fn);
+        error(params->qerr, "Encountered error reading sample '%s'.", fn);
         goto run_quaqc_end;
       }
 
@@ -1197,8 +1233,14 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
       }
 
     } else {
-      uint64_t m, u;
-      hts_idx_get_stat(bam->idx, i, &m, &u);
+      uint64_t m = 0, u;
+      if (fr != NULL) {
+        while ((itr_ret = frags_next(fr, i, aln)) >= 0) m++;
+        if (itr_ret < -1) goto run_quaqc_end;
+        frags_unused += (int64_t) m;
+      } else {
+        hts_idx_get_stat(bam->idx, i, &m, &u);
+      }
       stats->bl_n += (int64_t) m;
       // Only the r_mapped_bl total is reported, not per-sequence bl_n.
       results->r_mapped_bl += (int64_t) m;
@@ -1208,16 +1250,25 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
     print_stats(hdr->target_name[i], stats);
 #endif
 
-    sam_itr_destroy(itr);
+    if (itr != NULL) sam_itr_destroy(itr);
     itr = NULL;
-    stats = stats->next;
 
   } // END: for (int64_t i = 0; i < hdr->n_targets; i++)
+
+  if (fr != NULL) {
+    // Every sequence is done, so anything left means a sequence reappeared.
+    if (frags_next_tid(fr) != -1) goto run_quaqc_end;
+    results->r_mapped = results->r_total = results->r_seen + frags_unused;
+    if (frags_skipped(fr) > 0) {
+      warn("Skipped %'"PRId64" fragment%s in '%s' on unknown sequences or outside their lengths.",
+          frags_skipped(fr), pluralize(frags_skipped(fr)), fn);
+    }
+  }
 
   // Combine stats per sequence type
 
   if (params->tseqs != NULL && (nucl_n + pltd_n + mito_n) == 0) {
-    error(params->qerr, "Could not find any of the specified targets in '%s'.", bam->fn);
+    error(params->qerr, "Could not find any of the specified targets in '%s'.", fn);
     goto run_quaqc_end;
   }
 
@@ -1229,29 +1280,29 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
 
   if (results->nucl != NULL) {
     if (results->nucl_shared->depths[params->depth_max]) {
-      msg("Warning: Some depths likely have been truncated for '%s' (--max-depth)\n", bam->fn);
+      msg("Warning: Some depths likely have been truncated for '%s' (--max-depth)\n", fn);
     }
     if (results->nucl_shared->frag_sizes[params->fhist_max]) {
-      msg("Warning: Some fragment sizes likely have been truncated for '%s' (--max-fhist)\n", bam->fn);
+      msg("Warning: Some fragment sizes likely have been truncated for '%s' (--max-fhist)\n", fn);
     }
     if (results->nucl_shared->read_sizes[params->qhist_max]) {
-      msg("Warning: Some read sizes likely have been truncated for '%s' (--max-qhist)\n", bam->fn);
+      msg("Warning: Some read sizes likely have been truncated for '%s' (--max-qhist)\n", fn);
     }
     calc_nucl_shared_stats(results->nucl, results->nucl_shared, params);
   }
 
-  if (sc != NULL) sc_write(sc, bam->fn, params, results);
+  if (sc != NULL) sc_write(sc, fn, params, results);
 
   // Pass B: MACS3-style no-control peak calling. Totals (nucl->filt_n,
   // nuc_act) are now final; hdr and the BAM index are still open.
   if (params->call_peaks) {
-    quaqc_call_peaks(bam, hdr, results, params, params->peaks == NULL, peak_cuts);
+    quaqc_call_peaks(fn, bam, hdr, results, params, params->peaks == NULL, peak_cuts);
   }
 
   if (params->v) {
     time_t time_end = time(NULL);
     double reads_p = proc_n == 0 ? 0.0 : 100.0 * (double) results->r_filt / (double) proc_n;
-    msg("Finished file: %s\n", bam->fn);
+    msg("Finished file: %s\n", fn);
     if (proc_n > (1 << 30)) {
       msg("|--> Processed %'.1f B reads, ", (((double) proc_n / 1000.0) / 1000.0) / 1000.0);
     } else if (proc_n > (1 << 20)) {
@@ -1277,6 +1328,9 @@ run_quaqc_end:
   peak_cuts_destroy(peak_cuts);
   free(cx.b);
   sc_destroy(sc);
+  frags_close(fr);
+  free(stats_tid);
+  free(visited);
   free(sc_tss);
   if (depths != NULL) destroy_depths(depths);
   if (hdr != NULL) sam_hdr_destroy(hdr);
@@ -1285,14 +1339,14 @@ run_quaqc_end:
   if (bedGraph != NULL) {
     destroy_depths(bedGraph);
     if (bedGraph_f != NULL && bgzf_close(bedGraph_f) < 0) {
-      error(params->qerr, "Failed to close bedGraph file for '%s'.", bam->fn);
+      error(params->qerr, "Failed to close bedGraph file for '%s'.", fn);
     }
   }
   if (bed != NULL) {
     destroy_depths(bed);
   }
   if (bed_f != NULL && bgzf_close(bed_f) < 0) {
-    error(params->qerr, "Failed to close bed file for '%s'.", bam->fn);
+    error(params->qerr, "Failed to close bed file for '%s'.", fn);
   }
 
   results->time_end = time(NULL);

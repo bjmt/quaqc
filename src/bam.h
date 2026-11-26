@@ -24,7 +24,8 @@
 #include "htslib/sam.h"
 #include "quaqc.h"
 
-void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t *quant, const int file_index);
+// bam is NULL with --frags, in which case fn is read as a fragments file.
+void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t *params, quant_t *quant, const int file_index);
 
 // Shared with peaks.c so Pass B filters reads identically to Pass A.
 bool quaqc_read_passes(const bam1_t *aln, const char *seq, const params_t *params,

@@ -1295,6 +1295,65 @@ test_rg_names_exit() {
   assert_eq "exit status" "$?" "0"
 }
 
+# --- Fragments file input (--frags) ---
+
+_frags_fixture() {
+  printf '# primary_contig=chrA\n'
+  printf 'chrA\t100\t300\tX-1\t2\nchrA\t150\t400\tY-1\t1\nchrA\t500\t560\tX-1\t1\n'
+  printf 'chrB\t10\t200\tX-1\t1\nchrC\t5\t50\tX-1\t1\n'
+}
+
+test_frags_basic() {
+  local d="$1"
+  _frags_fixture > "$d/f.tsv"
+  printf 'chrB\t1000\nchrA\t2000\n' > "$d/sizes.txt"
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" --sc --sc-dir "$d" --json "$d/out.json" "$d/f.tsv" >/dev/null 2>&1 || return 1
+  local r="d['quaqc_reports'][0]['report']"
+  # 5 fragments x count = 6 pairs on known sequences (chrC is skipped).
+  assert_eq "mapped" "$(jq_get "$d/out.json" "${r}['unfiltered_read_stats']['total']['mapped']")" "10" || return 1
+  assert_eq "fragments" "$(jq_get "$d/out.json" "${r}['filtered_read_stats']['nuclear']['fragment']['passing_filters']")" "4" || return 1
+  assert_eq "sequences" "$(jq_get "$d/out.json" "[(s['name'], s['reads']) for s in ${r}['sequences']]")" "[('chrB', 2), ('chrA', 8)]" || return 1
+  assert_eq "barcodes" "$(gzip -dc "$d/f.barcodes.tsv.gz" | tail -n +2 | cut -f1-5 | tr '\t\n' ' ;')" "X-1 8 6 3 2;Y-1 2 2 1 0;"
+}
+
+test_frags_inferred_sizes() {
+  local d="$1"
+  _frags_fixture > "$d/f.tsv"
+  "$QUAQC" -0 --frags --json "$d/out.json" "$d/f.tsv" >/dev/null 2>&1 || return 1
+  assert_eq "sizes" "$(jq_get "$d/out.json" "[(s['name'], s['size']) for s in d['quaqc_reports'][0]['report']['sequences']]")" \
+    "[('chrA', 560), ('chrB', 200), ('chrC', 50)]"
+}
+
+test_frags_unsorted() {
+  local d="$1"
+  printf 'chrA\t1000\nchrB\t1000\n' > "$d/sizes.txt"
+  printf 'chrA\t300\t400\nchrA\t100\t200\n' > "$d/a.tsv"
+  printf 'chrA\t100\t200\nchrB\t10\t50\nchrA\t300\t400\n' > "$d/b.tsv"
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" "$d/a.tsv" >/dev/null 2>&1 && return 1
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" "$d/b.tsv" >/dev/null 2>&1 && return 1
+  return 0
+}
+
+test_frags_matches_bam() {
+  local d="$1"
+  # The same three proper pairs as a BAM and as fragments [start, end).
+  {
+    chr_header chr1 5000
+    pe_pair p1 chr1  901 50  951 50 42
+    pe_pair p2 chr1 1001 50 1101 50 42
+    pe_pair p3 chr1 1201 50 1451 50 42
+  } | make_bam "$d/p.bam"
+  printf 'chr1\t900\t1000\nchr1\t1000\t1150\nchr1\t1200\t1500\n' > "$d/p.tsv"
+  printf 'chr1\t5000\n' > "$d/sizes.txt"
+  printf 'chr1\t1099\t1100\ttss1\t0\t+\n' > "$d/tss.bed"
+  "$QUAQC" -0 -T "$d/tss.bed" --json "$d/bam.json" "$d/p.bam" >/dev/null || return 1
+  "$QUAQC" -0 -T "$d/tss.bed" --frags --chrom-sizes "$d/sizes.txt" --json "$d/frags.json" "$d/p.tsv" >/dev/null || return 1
+  local n="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']" k
+  for k in "['tss']['tss_pileup']" "['fragment']['size_histogram']" "['library_complexity']" "['alignment']['passing_filters']"; do
+    assert_eq "$k" "$(jq_get "$d/frags.json" "${n}${k}")" "$(jq_get "$d/bam.json" "${n}${k}")" || return 1
+  done
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1432,6 +1491,10 @@ for t in \
   sequences_json \
   sc_table \
   rg_names_exit \
+  frags_basic \
+  frags_inferred_sizes \
+  frags_unsorted \
+  frags_matches_bam \
 ; do
   run_test "$t"
 done

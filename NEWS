@@ -48,6 +48,13 @@ CHANGES IN DEVELOPMENT VERSION
   system-wide shared libdeflate instead (see INSTALL); builds against a
   system-wide HTSlib (hts_dyn=1, as for Bioconda) are unaffected.
 
+* Added --frags to read fragments files (e.g. from Cell Ranger) instead of
+  BAMs, with sequence lengths from --chrom-sizes (or a FASTA index), or else
+  from the largest fragment ends. Each fragment counts as a read pair with an
+  insertion at each end, so QC, peak calling and --sc work as for BAMs; given
+  the same read pairs, a fragments file and a BAM give identical peaks, TSS
+  enrichment and library complexity.
+
 * Added --sc for single-cell data, which writes a per-barcode QC table
   (reads, fragments, duplicates, organelle and blacklist fractions, FRiP, TSS
   enrichment and nucleosome ratio) grouped by the CB tag (see --sc-tag).

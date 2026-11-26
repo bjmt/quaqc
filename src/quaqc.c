@@ -157,7 +157,9 @@ enum opts_enum {
   SC_TAG,
   SC_MIN_FRAGS,
   SC_DIR,
-  SC_EXT
+  SC_EXT,
+  FRAGS,
+  CHROM_SIZES
 };
 
 static const char *opts_short = "m:p:n:t:b:2q:o:Sk:K:j:BfhcvJ:0P:T:NDO:AdLi:r:R:VeQ:";
@@ -234,6 +236,8 @@ static struct option opts_long[] = {
   { "sc-min-frags",  required_argument, 0, SC_MIN_FRAGS  },
   { "sc-dir",        required_argument, 0, SC_DIR        },
   { "sc-ext",        required_argument, 0, SC_EXT        },
+  { "frags",         no_argument,       0, FRAGS         },
+  { "chrom-sizes",   required_argument, 0, CHROM_SIZES   },
   { "tn5-fwd",       required_argument, 0, TN5_FWD       },
   { "tn5-rev",       required_argument, 0, TN5_REV       },
   { "omit-gc",       no_argument,       0, OMIT_GC       },
@@ -358,6 +362,9 @@ static void help(void) {
     "     --qscore-ext     STR   Filename extension for qscore track. [%s]\n"
     "\n"
     "Single-cell options:\n"
+    "     --frags                Inputs are fragments files (e.g. from Cell Ranger).\n"
+    "     --chrom-sizes    FILE  Sequence names and lengths for --frags (or a .fai).\n"
+    "                            Without it, lengths come from the largest fragment end.\n"
     "     --sc                   Write a per-barcode QC table.\n"
     "     --sc-tag         STR   Tag holding the cell barcode. [%s]\n"
     "     --sc-min-frags   INT   Min passing nuclear fragments to write a barcode. [%d]\n"
@@ -770,14 +777,16 @@ static void *quaqc_thread_handler(void *tind_ptr) {
   int i;
   while (pop_next_sample(&i)) {
     char *sample = params->argv[i + optind];
+    htsFile *bam = NULL;
 
-    htsFile *bam = hts_open(sample, "r");
+    msg("Starting file: %s [thread#%d]\n", sample, my_tid + 1);
+    if (params->frags) goto run;
+
+    bam = hts_open(sample, "r");
     if (bam == NULL) {
       error(params->qerr, "Failed to open file '%s'.", sample);
       goto loop_end;
     }
-
-    msg("Starting file: %s [thread#%d]\n", sample, my_tid + 1);
 
     bam->idx = sam_index_load(bam, sample);
     if (bam->idx == NULL) {
@@ -804,7 +813,8 @@ static void *quaqc_thread_handler(void *tind_ptr) {
       goto loop_end;
     }
 
-    quaqc_run(bam, results[my_tid], params, quant, i);
+run:
+    quaqc_run(sample, bam, results[my_tid], params, quant, i);
 
     if (!results[my_tid]->success) {
       error(params->qerr, "Failed to run QC on file '%s'.", sample);
@@ -1269,6 +1279,15 @@ static int quaqc_main(int argc, char *argv[]) {
         }
         params->bed_tn5 = true;
         break;
+      case FRAGS:
+        params->frags = true;
+        break;
+      case CHROM_SIZES:
+        if (params->chrom_sizes != NULL) {
+          quit("--chrom-sizes has already been set.");
+        }
+        params->chrom_sizes = optarg;
+        break;
       case SC:
         if (params->sc) {
           quit("--sc has already been set.");
@@ -1571,6 +1590,23 @@ static int quaqc_main(int argc, char *argv[]) {
     }
     params->peaks_n = bed_n(params->peaks);
     bed_unify(params->peaks);
+  }
+
+  if (params->chrom_sizes != NULL && !params->frags) {
+    quit("--chrom-sizes can only be used with --frags.");
+  }
+  if (params->frags) {
+    if (params->save) quit("--keep cannot be used with --frags.");
+    // A fragment becomes a read pair spanning it, with no sequence or MAPQ,
+    // and its ends are already Tn5-adjusted.
+    params->omit_gc = true;
+    params->quant_ins = true;
+    params->qlen_min = 0;
+    params->qlen_max = params->flen_max;
+    params->tn5_fwd = params->tn5_rev = 0;
+    if (params->trg != NULL && strcmp(params->rg_tag, DEFAULT_RG_TAG) == 0) {
+      params->rg_tag = params->sc_tag;
+    }
   }
 
   if (params->fhist_max == 0) {

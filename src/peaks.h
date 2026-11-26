@@ -35,7 +35,7 @@ void peak_cuts_destroy(peak_cuts_t *pc);
 // insertion sites in pc (re-reading the BAM where it has none) and writes
 // <sample>.narrowPeak.gz, plus a -log10(q) bedGraph with --peaks-qscore.
 // Sets results->peaks_called; with auto_frip the peaks also drive FRiP.
-void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
+void quaqc_call_peaks(const char *fn, htsFile *bam, bam_hdr_t *hdr, results_t *results,
     const params_t *params, bool auto_frip, peak_cuts_t *pc);
 
 #endif

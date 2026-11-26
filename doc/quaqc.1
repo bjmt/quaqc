@@ -585,6 +585,32 @@ As per the \f[CR]\-\-keep\-ext\f[R] option, change the default qscore
 bedGraph filename extension.
 The file is always Gzipped.
 .TP
+\f[B]\-\-frags\f[R]
+Read the inputs as fragments files (e.g.\ \f[CR]fragments.tsv.gz\f[R]
+from Cell Ranger) instead of BAMs: tab\-delimited
+\f[CR]chrom start end [barcode [count]]\f[R] lines, 0\-based and
+half\-open, sorted by position, and optionally gzipped or bgzipped.
+Lines starting with \f[CR]#\f[R] are skipped.
+Each fragment is treated as a properly paired read pair spanning it,
+giving one insertion at each end, with \f[CR]count \- 1\f[R] further
+pairs flagged as duplicates; the barcode is stored in the
+\f[CR]\-\-sc\-tag\f[R] tag, so \f[CR]\-\-sc\f[R] and \f[CR]\-r/\-R\f[R]
+work as with BAMs.
+As fragment ends are already Tn5\-adjusted, no Tn5 shifts are applied,
+and as there are no sequences or MAPQ scores, GC content is not
+calculated and MAPQ shows as missing.
+\[lq]Alignment\[rq] sizes are those of the fragments, read depth counts
+each fragment once, and FRiP and \f[CR]\-\-quant\f[R] count insertions.
+Cannot be combined with \f[CR]\-\-keep\f[R].
+.TP
+\f[B]\-\-chrom\-sizes\f[R]=\f[I]FILE\f[R]
+Sequence names and lengths for \f[CR]\-\-frags\f[R], from the first two
+columns of FILE (so a FASTA index works too).
+Fragments on other sequences are skipped.
+Without it, the sequences are those found in each fragments file, with
+lengths taken from their largest fragment end (which slightly
+underestimates the genome size).
+.TP
 \f[B]\-\-sc\f[R]
 Write a per\-barcode QC table for single\-cell data, grouping reads by
 the cell barcode tag (see \f[CR]\-\-sc\-tag\f[R]).

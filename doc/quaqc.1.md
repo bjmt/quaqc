@@ -496,6 +496,27 @@ accomplished using `samtools` in the following manner during alignment:
 :   As per the `--keep-ext` option, change the default qscore bedGraph
     filename extension. The file is always Gzipped.
 
+**\--frags**
+:   Read the inputs as fragments files (e.g. `fragments.tsv.gz` from Cell
+    Ranger) instead of BAMs: tab-delimited `chrom start end [barcode [count]]`
+    lines, 0-based and half-open, sorted by position, and optionally gzipped
+    or bgzipped. Lines starting with `#` are skipped. Each fragment is treated
+    as a properly paired read pair spanning it, giving one insertion at each
+    end, with `count - 1` further pairs flagged as duplicates; the barcode is
+    stored in the `--sc-tag` tag, so `--sc` and `-r/-R` work as with BAMs. As
+    fragment ends are already Tn5-adjusted, no Tn5 shifts are applied, and as
+    there are no sequences or MAPQ scores, GC content is not calculated and
+    MAPQ shows as missing. "Alignment" sizes are those of the fragments, read
+    depth counts each fragment once, and FRiP and `--quant` count insertions.
+    Cannot be combined with `--keep`.
+
+**\--chrom-sizes**=*FILE*
+:   Sequence names and lengths for `--frags`, from the first two columns of
+    FILE (so a FASTA index works too). Fragments on other sequences are
+    skipped. Without it, the sequences are those found in each fragments file,
+    with lengths taken from their largest fragment end (which slightly
+    underestimates the genome size).
+
 **\--sc**
 :   Write a per-barcode QC table for single-cell data, grouping reads by the
     cell barcode tag (see `--sc-tag`). This is a Gzipped TSV with one row per

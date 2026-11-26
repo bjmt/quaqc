@@ -109,13 +109,16 @@ static char *make_new_fn(const char *old_fn, char *new_dir, char *new_ext, const
     dir_len = (size_t) (slash - old_fn);
   }
 
-  // Trim .bam / .cram suffix (case-insensitive) when stripping is requested.
+  // Trim a BAM/CRAM or fragments file suffix (case-insensitive) if requested.
   size_t base_len = strlen(base);
   if (strip) {
-    if (base_len > 5 && strcasecmp(base + base_len - 5, ".cram") == 0) {
-      base_len -= 5;
-    } else if (base_len > 4 && strcasecmp(base + base_len - 4, ".bam") == 0) {
-      base_len -= 4;
+    static const char *sfx[] = { ".cram", ".bam", ".tsv.gz", ".tsv.bgz", ".tsv" };
+    for (size_t i = 0; i < sizeof(sfx) / sizeof(sfx[0]); i++) {
+      const size_t n = strlen(sfx[i]);
+      if (base_len > n && strcasecmp(base + base_len - n, sfx[i]) == 0) {
+        base_len -= n;
+        break;
+      }
     }
   }
 
@@ -485,6 +488,12 @@ int init_json(const params_t *params) {
   fjson_write(fjson, "    \"peaks_max_gap\": %d,\n",
       params->peaks_max_gap >= 0 ? params->peaks_max_gap : DEFAULT_PEAKS_MAX_GAP);
   fjson_write(fjson, "    \"peaks_split\": %g,\n", params->peaks_split_prom);
+  fjson_write(fjson, "    \"frags\": %s,\n", strbool(params->frags));
+  if (params->chrom_sizes != NULL) {
+    fjson_write(fjson, "    \"chrom_sizes\": \"%s\",\n", json_esc(params->chrom_sizes));
+  } else {
+    fjson_write(fjson, "    \"chrom_sizes\": null,\n");
+  }
   fjson_write(fjson, "    \"sc\": %s,\n", strbool(params->sc));
   fjson_write(fjson, "    \"sc_tag\": \"%s\",\n", json_esc(params->sc_tag));
   fjson_write(fjson, "    \"sc_min_frags\": %d,\n", params->sc_min_frags);

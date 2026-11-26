@@ -133,6 +133,9 @@ typedef struct params_t {
   int threads, depth_max, qhist_max, fhist_max, tss_size, tss_qlen, bg_qlen;
   // --threads beyond one per sample: shared BGZF (de)compression pool.
   int io_threads;
+  // --frags: fragments file input, with sequence lengths from --chrom-sizes.
+  bool frags;
+  char *chrom_sizes;
   // --sc: per-barcode table; sc_tss holds the TSS intervals as given.
   bool sc;
   char *tss_fn;

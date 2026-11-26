@@ -442,8 +442,14 @@ static void sample_label(const char *fn, char *out, size_t outsz) {
   const char *base = strrchr(fn, '/');
   base = base ? base + 1 : fn;
   size_t len = strlen(base);
-  if (len > 4 && strcasecmp(base + len - 4, ".bam") == 0) len -= 4;
-  else if (len > 5 && strcasecmp(base + len - 5, ".cram") == 0) len -= 5;
+  static const char *sfx[] = { ".cram", ".bam", ".tsv.gz", ".tsv.bgz", ".tsv" };
+  for (size_t i = 0; i < sizeof(sfx) / sizeof(sfx[0]); i++) {
+    const size_t n = strlen(sfx[i]);
+    if (len > n && strcasecmp(base + len - n, sfx[i]) == 0) {
+      len -= n;
+      break;
+    }
+  }
   if (len >= outsz) len = outsz - 1;
   memcpy(out, base, len);
   out[len] = '\0';
@@ -719,11 +725,11 @@ static void emit_seg(void *ctx, const hts_pos_t a, const hts_pos_t b,
 
 // --- driver ----------------------------------------------------------------------
 
-void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
+void quaqc_call_peaks(const char *fn, htsFile *bam, bam_hdr_t *hdr, results_t *results,
     const params_t *params, bool auto_frip, peak_cuts_t *pc) {
 
   if (results->nucl == NULL || results->nuc_act <= 0) {
-    warn("Peak calling skipped for '%s': no usable nuclear sequence.", bam->fn);
+    warn("Peak calling skipped for '%s': no usable nuclear sequence.", fn);
     return;
   }
 
@@ -734,7 +740,7 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
   const double g_eff  = g_user
     ? (double) params->peaks_gsize : (double) results->nuc_act;
   if (n_ins == 0 || g_eff < 1.0) {
-    msg("Peak calling: no passing nuclear reads for '%s'.\n", bam->fn);
+    msg("Peak calling: no passing nuclear reads for '%s'.\n", fn);
     return;
   }
 
@@ -752,7 +758,7 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
   }
 
   msg("Calling peaks for '%s' (%s genome=%.0f bp, lambda_bg=%.4g, "
-      "ext=%d, llocal=%d, q<=%.3g)...\n", bam->fn,
+      "ext=%d, llocal=%d, q<=%.3g)...\n", fn,
       g_user ? "user-set" : "effective nuclear", g_eff, lambda_bg,
       params->peaks_extsize, params->peaks_llocal, qval);
 
@@ -771,9 +777,9 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
     memset(&e, 0, sizeof(e));
     if (sweep == 1) {
       bh_table(qtab, g_eff);
-      pk_f = init_peaks_f(bam->fn, params);
-      qs_f = params->peaks_qscore ? init_qscore_f(bam->fn, params) : NULL;
-      sample_label(bam->fn, label, sizeof(label));
+      pk_f = init_peaks_f(fn, params);
+      qs_f = params->peaks_qscore ? init_qscore_f(fn, params) : NULL;
+      sample_label(fn, label, sizeof(label));
       e.pk_f = pk_f; e.qs_f = qs_f; e.hdr = hdr; e.label = label; e.qtab = qtab;
       e.q_cut = q_cut; e.split_prom = params->peaks_split_prom;
       e.max_gap = max_gap; e.min_len = min_len; e.sc = &sc;
@@ -794,7 +800,7 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
           cuts = alloc((size_t) m_cuts * sizeof(hts_pos_t));
         }
         for (int64_t k = 0; k < n_cuts; k++) cuts[k] = (hts_pos_t) pc->cuts[tid][k];
-      } else {
+      } else if (bam != NULL) {
         collect_cuts_reread(bam, hdr, tid, seqlen, params, &cuts, &n_cuts, &m_cuts);
       }
       if (n_cuts > m_tmp) {
@@ -825,9 +831,9 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
       free(e.buf);
       scratch_free(&sc);
       if (pk_f != NULL && bgzf_close(pk_f) < 0)
-        warn("Failed to close narrowPeak file for '%s'.", bam->fn);
+        warn("Failed to close narrowPeak file for '%s'.", fn);
       if (qs_f != NULL && bgzf_close(qs_f) < 0)
-        warn("Failed to close qscore file for '%s'.", bam->fn);
+        warn("Failed to close qscore file for '%s'.", fn);
     }
   }
   free(cuts); free(tmp);
@@ -837,7 +843,7 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
 
   results->peaks_called = n_peaks;
   msg("|--> Called %"PRId64" peak%s for '%s'.\n",
-      n_peaks, n_peaks == 1 ? "" : "s", bam->fn);
+      n_peaks, n_peaks == 1 ? "" : "s", fn);
 
   if (auto_frip) {
     results->nucl->rip_n       = rip;
