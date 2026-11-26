@@ -37,6 +37,25 @@
 #define null_get(OBJ, MEM) (((OBJ) != NULL) ? ((OBJ)->MEM) : 0)
 #define null_get_all(RES, MEM) (null_get((RES)->nucl, MEM) + null_get((RES)->mito, MEM) + null_get((RES)->pltd, MEM))
 
+// Nuclear fragments sized [lo, hi]; the last bin (all larger sizes) is skipped.
+static int64_t frag_class_n(const results_t *r, const params_t *p, const int lo, int hi) {
+  int64_t n = 0;
+  if (hi > p->fhist_max - 1) hi = p->fhist_max - 1;
+  for (int i = lo; i <= hi; i++) n += r->nucl_shared->frag_sizes[i];
+  return n;
+}
+
+static int64_t frag_hist_n(const results_t *r, const params_t *p) {
+  int64_t n = 0;
+  for (int i = 0; i <= p->fhist_max; i++) n += r->nucl_shared->frag_sizes[i];
+  return n;
+}
+
+#define FRAG_NFR   0,   99
+#define FRAG_MONO  180, 247
+#define FRAG_DI    315, 473
+#define FRAG_TRI   558, 615
+
 // Use static buffers instead of dynamic memory
 
 // Utilities ----------------------------------------------------------------------
@@ -662,6 +681,21 @@ int append_json_result(char *fn, results_t *results, const params_t *params) {
   fjson_write(fjson, "              \"size_sd\": %f,\n", null_get(results->nucl, sd_flen));
   fjson_write(fjson, "              \"size_99th_pctile\": %"PRId64",\n", null_get(results->nucl, pct99_flen));
   fjson_write(fjson, "              \"size_max\": %"PRId64",\n", null_get(results->nucl, max_flen));
+  {
+    const int64_t all = frag_hist_n(results, params);
+    const int64_t nfr = frag_class_n(results, params, FRAG_NFR);
+    const int64_t mono = frag_class_n(results, params, FRAG_MONO);
+    const double d = all > 0 ? (double) all : 1.0;
+    fjson_write(fjson, "              \"nucleosome_free_fraction\": %f,\n", (double) nfr / d);
+    fjson_write(fjson, "              \"mononucleosome_fraction\": %f,\n", (double) mono / d);
+    fjson_write(fjson, "              \"dinucleosome_fraction\": %f,\n", (double) frag_class_n(results, params, FRAG_DI) / d);
+    fjson_write(fjson, "              \"trinucleosome_fraction\": %f,\n", (double) frag_class_n(results, params, FRAG_TRI) / d);
+    if (nfr > 0) {
+      fjson_write(fjson, "              \"mono_to_nfr_ratio\": %f,\n", (double) mono / (double) nfr);
+    } else {
+      fjson_write(fjson, "              \"mono_to_nfr_ratio\": null,\n");
+    }
+  }
   fjson_write(fjson, "              \"size_histogram\": {\n");
   fjson_write(fjson, "                \"range\": [ %d, %d ],\n", 0, params->fhist_max);
   fjson_write(fjson, "                \"x\": [");
@@ -672,6 +706,28 @@ int append_json_result(char *fn, results_t *results, const params_t *params) {
   fjson_write(fjson, " ]\n");
   fjson_write(fjson, "              }\n");
   fjson_write(fjson, "            },\n");
+  {
+    const globals_t *gl = results->nucl_shared;
+    fjson_write(fjson, "            \"library_complexity\": {\n");
+    fjson_write(fjson, "              \"fragments\": %"PRId64",\n", gl->cx_total);
+    fjson_write(fjson, "              \"distinct\": %"PRId64",\n", gl->cx_distinct);
+    if (gl->cx_total > 0) {
+      fjson_write(fjson, "              \"nrf\": %f,\n", (double) gl->cx_distinct / (double) gl->cx_total);
+    } else {
+      fjson_write(fjson, "              \"nrf\": null,\n");
+    }
+    if (gl->cx_distinct > 0) {
+      fjson_write(fjson, "              \"pbc1\": %f,\n", (double) gl->cx_m1 / (double) gl->cx_distinct);
+    } else {
+      fjson_write(fjson, "              \"pbc1\": null,\n");
+    }
+    if (gl->cx_m2 > 0) {
+      fjson_write(fjson, "              \"pbc2\": %f\n", (double) gl->cx_m1 / (double) gl->cx_m2);
+    } else {
+      fjson_write(fjson, "              \"pbc2\": null\n");
+    }
+    fjson_write(fjson, "            },\n");
+  }
   fjson_write(fjson, "            \"mapq\": {\n");
   fjson_write(fjson, "              \"no_mapq_n\": %d,\n", results->nucl_shared->mapqs[255]);
   fjson_write(fjson, "              \"score_average\": %f,\n", null_get(results->nucl, avg_mapq2));
@@ -805,7 +861,29 @@ int append_json_result(char *fn, results_t *results, const params_t *params) {
   fjson_write(fjson, "            \"mapq_score_average\": %f,\n", null_get(results->pltd, avg_mapq));
   fjson_write(fjson, "            \"gc_pct_average\": %f\n", 100.0 * null_get(results->pltd, gc_pct));
   fjson_write(fjson, "          }\n");
-  fjson_write(fjson, "        }\n");
+  fjson_write(fjson, "        },\n");
+  fjson_write(fjson, "        \"sequences\": [");
+  bool seq_first = true;
+  for (const stats_t *s = results->seqs; s != NULL; s = s->next) {
+    if (s->reads_n + s->bl_n == 0) continue;
+    static const char *type_names[] = { "nuclear", "plastidic", "mitochondrial" };
+    fjson_write(fjson, "%s\n          {\n", seq_first ? "" : ",");
+    seq_first = false;
+    fjson_write(fjson, "            \"name\": \"%s\",\n",
+        json_esc(results->seq_names != NULL ? results->seq_names[s->id] : ""));
+    fjson_write(fjson, "            \"type\": \"%s\",\n", type_names[s->type]);
+    fjson_write(fjson, "            \"size\": %"PRId64",\n", s->size);
+    fjson_write(fjson, "            \"effective_size\": %"PRId64",\n", s->actual);
+    fjson_write(fjson, "            \"reads\": %"PRId64",\n", s->reads_n);
+    fjson_write(fjson, "            \"blacklisted\": %"PRId64",\n", s->bl_n);
+    fjson_write(fjson, "            \"duplicated\": %"PRId64",\n", s->dups_n);
+    fjson_write(fjson, "            \"passing_filters\": %"PRId64",\n", s->filt_n);
+    fjson_write(fjson, "            \"fragments_passing_filters\": %"PRId64",\n", s->frags_n);
+    fjson_write(fjson, "            \"coverage\": %f,\n", s->naive_cov);
+    fjson_write(fjson, "            \"read_depth_average\": %f\n", s->avg_cov);
+    fjson_write(fjson, "          }");
+  }
+  fjson_write(fjson, "%s]\n", seq_first ? " " : "\n        ");
   fjson_write(fjson, "      }\n");
   fjson_write(fjson, "    }");
   return 0;
@@ -1178,6 +1256,64 @@ int print_results(char *fn, results_t *results, const params_t *params) {
     fprintf(fout, " Max recorded size:         %'14"PRId64"\n", null_get(results->nucl, max_flen));
     fputc('\n', fout);
   }
+  const int64_t fr_all = frag_hist_n(results, params);
+  const int64_t fr_nfr = frag_class_n(results, params, FRAG_NFR);
+  const int64_t fr_mono = frag_class_n(results, params, FRAG_MONO);
+  const int64_t fr_di = frag_class_n(results, params, FRAG_DI);
+  const int64_t fr_tri = frag_class_n(results, params, FRAG_TRI);
+  printWS(WS, fout);
+  fprintf(fout, "Fragment size classes\n");
+  printWS(WS, fout);
+  fprintf(fout, "%s", "\u251C\u2500\u2500");
+  fprintf(fout, " %-28s%'14"PRId64" (%'.1f%%)\n", "Nucleosome-free (<100):", fr_nfr, calc_pct(fr_nfr, fr_all));
+  printWS(WS, fout);
+  fprintf(fout, "%s", "\u251C\u2500\u2500");
+  fprintf(fout, " %-28s%'14"PRId64" (%'.1f%%)\n", "Mono-nucleosome (180-247):", fr_mono, calc_pct(fr_mono, fr_all));
+  printWS(WS, fout);
+  fprintf(fout, "%s", "\u251C\u2500\u2500");
+  fprintf(fout, " %-28s%'14"PRId64" (%'.1f%%)\n", "Di-nucleosome (315-473):", fr_di, calc_pct(fr_di, fr_all));
+  printWS(WS, fout);
+  fprintf(fout, "%s", "\u251C\u2500\u2500");
+  fprintf(fout, " %-28s%'14"PRId64" (%'.1f%%)\n", "Tri-nucleosome (558-615):", fr_tri, calc_pct(fr_tri, fr_all));
+  printWS(WS, fout);
+  fprintf(fout, "%s", "\u2514\u2500\u2500");
+  if (fr_nfr > 0) {
+    fprintf(fout, " %-28s%'18.3f\n", "Mono/NFR ratio:", (double) fr_mono / (double) fr_nfr);
+  } else {
+    fprintf(fout, " %-28s%14s\n", "Mono/NFR ratio:", "---");
+  }
+  fputc('\n', fout);
+  const globals_t *gl = results->nucl_shared;
+  printWS(WS, fout);
+  fprintf(fout, "Library complexity\n");
+  printWS(WS, fout);
+  fprintf(fout, "%s", "\u251C\u2500\u2500");
+  fprintf(fout, " %-28s%'14"PRId64"\n", "Fragments incl. duplicates:", gl->cx_total);
+  printWS(WS, fout);
+  fprintf(fout, "%s", "\u251C\u2500\u2500");
+  fprintf(fout, " %-28s%'14"PRId64"\n", "Distinct fragments:", gl->cx_distinct);
+  printWS(WS, fout);
+  fprintf(fout, "%s", "\u251C\u2500\u2500");
+  if (gl->cx_total > 0) {
+    fprintf(fout, " %-28s%'18.3f\n", "NRF (by position):", (double) gl->cx_distinct / (double) gl->cx_total);
+  } else {
+    fprintf(fout, " %-28s%14s\n", "NRF (by position):", "---");
+  }
+  printWS(WS, fout);
+  fprintf(fout, "%s", "\u251C\u2500\u2500");
+  if (gl->cx_distinct > 0) {
+    fprintf(fout, " %-28s%'18.3f\n", "PBC1:", (double) gl->cx_m1 / (double) gl->cx_distinct);
+  } else {
+    fprintf(fout, " %-28s%14s\n", "PBC1:", "---");
+  }
+  printWS(WS, fout);
+  fprintf(fout, "%s", "\u2514\u2500\u2500");
+  if (gl->cx_m2 > 0) {
+    fprintf(fout, " %-28s%'18.3f\n", "PBC2:", (double) gl->cx_m1 / (double) gl->cx_m2);
+  } else {
+    fprintf(fout, " %-28s%14s\n", "PBC2:", "---");
+  }
+  fputc('\n', fout);
   // Without the depth histogram, coverage comes from the bases read spans cover.
   printWS(WS, fout);
   fprintf(fout, "Genome coverage:                %'18.3f%%\n", 100.0 * (params->omit_depth

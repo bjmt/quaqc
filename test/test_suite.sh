@@ -1204,6 +1204,64 @@ test_json_escaping_and_types() {
   assert_eq "max_bytes is int" "$(jq_get "$d/out.json" "type(d['quaqc_max_bytes']).__name__")" "int"
 }
 
+# --- Library complexity, fragment size classes, per-sequence JSON ---
+
+test_library_complexity_known() {
+  local d="$1"
+  # SE keys: 3x 101+, 1x 201+, 2x 301+, 1x 301- (one 101+ read flagged duplicate).
+  {
+    chr_header chr1 1000
+    se_read a1 chr1 101 50 42 0
+    se_read a2 chr1 101 50 42 0
+    se_read a3 chr1 101 50 42 1024
+    se_read b1 chr1 201 50 42 0
+    se_read c1 chr1 301 50 42 0
+    se_read c2 chr1 301 50 42 0
+    se_read d1 chr1 301 50 42 16
+  } | make_bam "$d/cx.bam"
+  "$QUAQC" -0 --json "$d/out.json" "$d/cx.bam" >/dev/null || return 1
+  local lc="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['library_complexity']"
+  assert_eq "fragments" "$(jq_get "$d/out.json" "${lc}['fragments']")" "7" || return 1
+  assert_eq "distinct"  "$(jq_get "$d/out.json" "${lc}['distinct']")"  "4" || return 1
+  assert_eq "nrf"  "$(jq_get "$d/out.json" "round(${lc}['nrf'], 4)")" "0.5714" || return 1
+  assert_eq "pbc1" "$(jq_get "$d/out.json" "${lc}['pbc1']")" "0.5" || return 1
+  assert_eq "pbc2" "$(jq_get "$d/out.json" "${lc}['pbc2']")" "2.0"
+}
+
+test_fragment_size_classes() {
+  local d="$1"
+  # Fragments of 50, 200, 400, 600 and 150 bp: one per class plus one outside.
+  {
+    chr_header chr1 10000
+    pe_pair f1 chr1  101 25  126 25 42
+    pe_pair f2 chr1 1001 50 1151 50 42
+    pe_pair f3 chr1 2001 50 2351 50 42
+    pe_pair f4 chr1 3001 50 3551 50 42
+    pe_pair f5 chr1 4001 50 4101 50 42
+  } | make_bam "$d/fs.bam"
+  "$QUAQC" -0 --json "$d/out.json" "$d/fs.bam" >/dev/null || return 1
+  local fr="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['fragment']"
+  local k
+  for k in nucleosome_free mononucleosome dinucleosome trinucleosome; do
+    assert_eq "$k" "$(jq_get "$d/out.json" "${fr}['${k}_fraction']")" "0.2" || return 1
+  done
+  assert_eq "mono/nfr" "$(jq_get "$d/out.json" "${fr}['mono_to_nfr_ratio']")" "1.0"
+}
+
+test_sequences_json() {
+  local d="$1"
+  {
+    chr_header chr1 1000 chr2 1000 chr3 1000
+    se_read a1 chr1 101 50 42
+    se_read a2 chr1 201 50 42
+    se_read b1 chr2 101 50 42
+  } | make_bam "$d/sq.bam"
+  "$QUAQC" -0 --json "$d/out.json" "$d/sq.bam" >/dev/null || return 1
+  assert_eq "sequences" "$(jq_get "$d/out.json" \
+    "[(s['name'], s['type'], s['reads'], s['passing_filters']) for s in d['quaqc_reports'][0]['report']['sequences']]")" \
+    "[('chr1', 'nuclear', 2, 2), ('chr2', 'nuclear', 1, 1)]"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1336,6 +1394,9 @@ for t in \
   omit_depth_genome_cov \
   json_missing_input \
   json_escaping_and_types \
+  library_complexity_known \
+  fragment_size_classes \
+  sequences_json \
 ; do
   run_test "$t"
 done

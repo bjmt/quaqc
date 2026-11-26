@@ -91,7 +91,8 @@ quality of the nuclear reads.
 
 
 The non redundant fraction (NRF) refers to the number of
-de-duplicated primary alignments.
+de-duplicated primary alignments. (This relies on duplicates being flagged,
+unlike the NRF under "Library complexity" below.)
 
 PE reads are considered properly
 mated if they are aligned such that they are oriented towards each
@@ -158,6 +159,31 @@ there is a chance of slight error.
 
 The same stats are also printed for fragments in the case of PE
 experiments.
+
+```
+  Fragment size classes
+  ├── Nucleosome-free (<100):                563 (46.9%)
+  ├── Mono-nucleosome (180-247):             148 (12.3%)
+  ├── Di-nucleosome (315-473):                98 (8.2%)
+  ├── Tri-nucleosome (558-615):               21 (1.7%)
+  └── Mono/NFR ratio:                          0.263
+```
+
+Fragments sorted into the size classes used by ATACseqQC. A good library
+usually shows a clear nucleosome ladder.
+
+```
+  Library complexity
+  ├── Fragments incl. duplicates:          1,493
+  ├── Distinct fragments:                  1,201
+  ├── NRF (by position):                       0.804
+  ├── PBC1:                                    0.798
+  └── PBC2:                                    4.766
+```
+
+The ENCODE library complexity metrics, from fragment positions (duplicate
+flags are ignored). ENCODE's targets (NRF and PBC1 above 0.9, PBC2 above 3)
+were set for mammalian data, and often do not hold for plant genomes.
 
 ```
   Genome coverage:                           100.000%

@@ -664,6 +664,14 @@ static void reset_globals(globals_t *globals, const params_t *params) {
   memset(globals->frag_sizes, 0, sizeof(int32_t) * (params->fhist_max + 1));
   memset(globals->tss, 0, sizeof(int32_t) * params->tss_size);
   memset(globals->depths, 0, sizeof(int64_t) * (params->depth_max + 1));
+  globals->cx_total = globals->cx_distinct = globals->cx_m1 = globals->cx_m2 = 0;
+}
+
+static void free_seq_names(results_t *results) {
+  if (results->seq_names == NULL) return;
+  for (int64_t i = 0; i < results->seq_n; i++) free(results->seq_names[i]);
+  free(results->seq_names);
+  results->seq_names = NULL;
 }
 
 static void destroy_globals(globals_t *globals) {
@@ -685,6 +693,7 @@ static results_t *init_results(const params_t *params) {
 }
 
 static void reset_results(results_t *results, const params_t *params) {
+  free_seq_names(results);
   stats_t *tmp;
   while (results->seqs != NULL) {
     tmp = results->seqs;
@@ -702,6 +711,7 @@ static void reset_results(results_t *results, const params_t *params) {
 
 static void destroy_results(results_t *results) {
   if (results == NULL) return;
+  free_seq_names(results);
   stats_t *tmp;
   while (results->seqs != NULL) {
     tmp = results->seqs;

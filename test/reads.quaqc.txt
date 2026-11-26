@@ -94,6 +94,20 @@
   ├── 99th pctile:                           659
   └── Max:                                   915
 
+  Fragment size classes
+  ├── Nucleosome-free (<100):                563 (46.9%)
+  ├── Mono-nucleosome (180-247):             148 (12.3%)
+  ├── Di-nucleosome (315-473):                98 (8.2%)
+  ├── Tri-nucleosome (558-615):               21 (1.7%)
+  └── Mono/NFR ratio:                          0.263
+
+  Library complexity
+  ├── Fragments incl. duplicates:          1,493
+  ├── Distinct fragments:                  1,201
+  ├── NRF (by position):                       0.804
+  ├── PBC1:                                    0.798
+  └── PBC2:                                    4.766
+
   Genome coverage:                            99.860%
 
   Read depth

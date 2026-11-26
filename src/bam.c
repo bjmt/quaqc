@@ -106,7 +106,9 @@ static inline bool read_is_visible(const bam1_t *aln, const void *tlist_c, const
   return whitelisted(tlist_c, aln, qend) && !blacklisted(blist_c, aln, qend) && use_rg(aln, params);
 }
 
-static inline bool passes_filters(const bam1_t *aln, const hts_pos_t qlen, const params_t *params) {
+// check_dups false ignores the duplicate flag (for library complexity).
+static inline bool passes_filters_core(const bam1_t *aln, const hts_pos_t qlen, const params_t *params,
+    const bool check_dups) {
   return params->use_all ||
     // -t and -b are not considered filters, but rather "visibility" options.
     (
@@ -114,11 +116,66 @@ static inline bool passes_filters(const bam1_t *aln, const hts_pos_t qlen, const
       aln->core.qual >= params->mapq                                                        &&
       qlen <= params->qlen_max                                                              &&
       qlen >= params->qlen_min                                                              &&
-      (params->use_dups || ((aln->core.flag & BAM_FDUP) == 0))                              &&
+      (!check_dups || params->use_dups || ((aln->core.flag & BAM_FDUP) == 0))               &&
       (is_1st(aln) || (params->use_2nd && is_2nd(aln)) || (params->use_chi && is_sup(aln))) &&
       frag_filter(aln, qlen, params)
     )
   ;
+}
+
+static inline bool passes_filters(const bam1_t *aln, const hts_pos_t qlen, const params_t *params) {
+  return passes_filters_core(aln, qlen, params, true);
+}
+
+// ENCODE-style NRF/PBC1/PBC2. Keys: (start, end) per PE fragment via its
+// leftmost mate, (start, end, strand) per SE read; they arrive grouped by start.
+typedef struct {
+  hts_pos_t a;
+  int64_t *b, n, m;
+} cx_group_t;
+
+static inline void cx_flush(cx_group_t *g, globals_t *gl) {
+  if (g->n == 1) {
+    gl->cx_distinct++; gl->cx_m1++; gl->cx_total++;
+    g->n = 0;
+    return;
+  }
+  for (int64_t i = 1; i < g->n; i++) {
+    const int64_t v = g->b[i]; int64_t j = i;
+    while (j > 0 && g->b[j - 1] > v) { g->b[j] = g->b[j - 1]; j--; }
+    g->b[j] = v;
+  }
+  for (int64_t i = 0, j; i < g->n; i = j) {
+    for (j = i + 1; j < g->n && g->b[j] == g->b[i]; j++);
+    gl->cx_distinct++;
+    if (j - i == 1) gl->cx_m1++;
+    else if (j - i == 2) gl->cx_m2++;
+  }
+  gl->cx_total += g->n;
+  g->n = 0;
+}
+
+static inline void cx_add(cx_group_t *g, globals_t *gl, const bam1_t *aln, const hts_pos_t qend) {
+  int64_t b;
+  if ((aln->core.flag & BAM_FPAIRED) != 0) {
+    if (!is_proper_mate(aln)) return;
+    const hts_pos_t pos = aln->core.pos, mpos = aln->core.mpos;
+    if (pos > mpos || (pos == mpos && (aln->core.flag & BAM_FREAD1) == 0)) return;
+    b = pos + llabs(aln->core.isize);
+  } else {
+    b = -(2 * (int64_t) qend + !is_pos_strand(aln)) - 1;   // kept apart from PE keys
+  }
+  if (aln->core.pos != g->a) {
+    cx_flush(g, gl);
+    g->a = aln->core.pos;
+  }
+  if (g->n == g->m) {
+    g->m = g->m ? 2 * g->m : 64;
+    int64_t *p = realloc(g->b, g->m * sizeof(int64_t));
+    if (p == NULL) quit("Out of memory.");
+    g->b = p;
+  }
+  g->b[g->n++] = b;
 }
 
 static hts_pos_t bases_covered(const bam1_t *b) {
@@ -613,6 +670,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
   BGZF *bedGraph_f = NULL;
   BGZF *bed_f = NULL;
   peak_cuts_t *peak_cuts = NULL;
+  cx_group_t cx = { -1, NULL, 0, 0 };
 
   if (params->bedGraph) {
     bedGraph = init_bedGraph(params);
@@ -678,6 +736,11 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
   results->r_total = results->r_mapped + results->r_unmapped;
 
   init_stats_list(results, hdr, params);
+  results->seq_names = alloc(sizeof(char *) * hdr->n_targets);
+  for (int i = 0; i < hdr->n_targets; i++) {
+    results->seq_names[i] = strdup(hdr->target_name[i]);
+    if (results->seq_names[i] == NULL) quit("Out of memory.");
+  }
 
   // Record insertion sites for --call-peaks so it need not re-read the BAM.
   if (params->call_peaks && !params->low_mem) peak_cuts = peak_cuts_init(hdr);
@@ -760,7 +823,10 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
         // Post-filter stats
 
         if (likely(read_is_visible(aln, tlist_c, blist_c, qend, params))) {
-          if (likely(passes_filters(aln, qlen, params))) {
+          // Library complexity ignores the duplicate filter.
+          const bool pass_nodup = passes_filters_core(aln, qlen, params, false);
+          if (stats->type == SEQ_NUCL && pass_nodup) cx_add(&cx, results->nucl_shared, aln, qend);
+          if (likely(pass_nodup && (params->use_all || params->use_dups || (aln->core.flag & BAM_FDUP) == 0))) {
             stats->filt_n++; results->r_filt++;
 
             // Stats for all sequence types
@@ -938,6 +1004,8 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
       // Clean up depths struct and add remaining positions to results->nucl_shared
 
       purge_and_reset_depths(depths, results->nucl_shared->depths, params->depth_max);
+      cx_flush(&cx, results->nucl_shared);
+      cx.a = -1;
       if (bedGraph_f != NULL) {
         purge_and_reset_bedGraph(bedGraph_f, bedGraph, hdr->target_name[i]);
       }
@@ -1022,6 +1090,7 @@ run_quaqc_end:
 
   if (itr != NULL) sam_itr_destroy(itr);
   peak_cuts_destroy(peak_cuts);
+  free(cx.b);
   if (depths != NULL) destroy_depths(depths);
   if (hdr != NULL) sam_hdr_destroy(hdr);
   if (aln != NULL) bam_destroy1(aln);

@@ -48,6 +48,13 @@ CHANGES IN DEVELOPMENT VERSION
   system-wide shared libdeflate instead (see INSTALL); builds against a
   system-wide HTSlib (hts_dyn=1, as for Bioconda) are unaffected.
 
+* Added ENCODE library complexity metrics (NRF, PBC1, PBC2), computed from
+  fragment positions rather than duplicate flags.
+
+* Added nucleosome size classes for fragments (as in ATACseqQC).
+
+* The JSON now includes per-sequence stats ("sequences").
+
 * Genome coverage is now reported with --omit-depth (and so --fast) too,
   computed from the bases spanned by passing reads; it only differs from the
   usual value in counting deletions as covered (by ~0.001% on a typical

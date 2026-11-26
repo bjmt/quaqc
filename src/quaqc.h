@@ -144,6 +144,8 @@ typedef struct globals_t {
   int32_t mapqs[256], read_gc[101];
   int32_t *read_sizes, *frag_sizes, *tss;
   int64_t *depths;
+  // Library complexity: total, distinct, seen once, seen twice.
+  int64_t cx_total, cx_distinct, cx_m1, cx_m2;
 } globals_t;
 
 // One per sequence.
@@ -189,6 +191,7 @@ typedef struct results_t {
   int64_t peaks_called;
   bool peaks_auto;
   globals_t *nucl_shared;
+  char **seq_names;
   stats_t *seqs;
   stats_t *nucl;
   stats_t *pltd;
