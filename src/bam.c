@@ -173,14 +173,21 @@ static inline void cx_flush(cx_group_t *g, globals_t *gl) {
   g->n = 0;
 }
 
+// The mate through which a proper pair's fragment is counted once.
+#define null_get_filt(s) ((s) != NULL ? (s)->filt_n : 0)
+
+static inline bool is_leftmost_mate(const bam1_t *aln) {
+  const hts_pos_t pos = aln->core.pos, mpos = aln->core.mpos;
+  return is_proper_mate(aln) &&
+    (pos < mpos || (pos == mpos && (aln->core.flag & BAM_FREAD1) != 0));
+}
+
 static inline void cx_add(cx_group_t *g, globals_t *gl, const bam1_t *aln, const hts_pos_t qend,
     const uint64_t bch) {
   int64_t b;
   if ((aln->core.flag & BAM_FPAIRED) != 0) {
-    if (!is_proper_mate(aln)) return;
-    const hts_pos_t pos = aln->core.pos, mpos = aln->core.mpos;
-    if (pos > mpos || (pos == mpos && (aln->core.flag & BAM_FREAD1) == 0)) return;
-    b = pos + llabs(aln->core.isize);
+    if (!is_leftmost_mate(aln)) return;
+    b = aln->core.pos + llabs(aln->core.isize);
   } else {
     b = -(2 * (int64_t) qend + !is_pos_strand(aln)) - 1;   // kept apart from PE keys
   }
@@ -559,7 +566,7 @@ static void calc_nucl_shared_stats(stats_t *stats, const globals_t *nucl_shared,
         &(stats->pct1_gc), &(stats->pct99_gc), &(stats->max_gc),
         &(stats->min_gc), NULL, &(stats->sd_gc), true);
   }
-  calc_nucl_shared_stats_core(nucl_shared->mapqs, 254, 0,
+  calc_nucl_shared_stats_core(nucl_shared->mapqs, params->mapq255 ? 255 : 254, 0,
       &(stats->pct1_mapq), &(stats->pct99_mapq), &(stats->max_mapq),
       &(stats->min_mapq), &(stats->avg_mapq2), &(stats->sd_mapq), false);
   calc_nucl_shared_stats_core(nucl_shared->read_sizes, params->qhist_max, 0,
@@ -645,6 +652,62 @@ static stats_t *merge_all_stats_by_type(stats_t *seqs, const int n, enum seq_typ
     calc_summary_stats(merged, params);
     return merged;
   }
+}
+
+// --frags-out: fragments file ---------------------------------------------------------
+
+// Fragments are grouped by start (like library complexity) to count copies
+// of the same fragment and barcode; lines come out sorted by start and end.
+typedef struct { int64_t end; size_t bc; } fo_key_t;
+
+typedef struct {
+  BGZF *f;
+  const char *chr;
+  hts_pos_t a, fwd, rev;
+  fo_key_t *k;
+  int64_t n, m;
+  kstring_t names;
+} fo_t;
+
+static inline bool fo_lt(const fo_t *o, const fo_key_t x, const fo_key_t y) {
+  return x.end < y.end || (x.end == y.end && strcmp(o->names.s + x.bc, o->names.s + y.bc) < 0);
+}
+
+static void fo_flush(fo_t *o) {
+  for (int64_t i = 1; i < o->n; i++) {
+    const fo_key_t v = o->k[i]; int64_t j = i;
+    while (j > 0 && fo_lt(o, v, o->k[j - 1])) { o->k[j] = o->k[j - 1]; j--; }
+    o->k[j] = v;
+  }
+  const hts_pos_t beg = o->a + o->fwd;
+  for (int64_t i = 0, j; i < o->n; i = j) {
+    const char *bc = o->names.s + o->k[i].bc;
+    for (j = i + 1; j < o->n && o->k[j].end == o->k[i].end && strcmp(o->names.s + o->k[j].bc, bc) == 0; j++);
+    const hts_pos_t end = o->k[i].end - o->rev;
+    if (end > beg) {
+      bgzf_printf(o->f, "%s\t%"PRId64"\t%"PRId64"\t%s\t%"PRId64"\n", o->chr, (int64_t) beg, (int64_t) end, bc, j - i);
+    }
+  }
+  o->n = 0;
+  o->names.l = 0;
+}
+
+static void fo_add(fo_t *o, const bam1_t *aln, const char *bc) {
+  if (aln->core.pos != o->a) {
+    fo_flush(o);
+    o->a = aln->core.pos;
+  }
+  if (o->n == o->m) {
+    o->m = o->m ? 2 * o->m : 64;
+    fo_key_t *p = realloc(o->k, o->m * sizeof(fo_key_t));
+    if (p == NULL) quit("Out of memory.");
+    o->k = p;
+  }
+  o->k[o->n].end = aln->core.pos + llabs(aln->core.isize);
+  o->k[o->n].bc = o->names.l;
+  o->n++;
+  kputs(bc != NULL ? bc : ".", &o->names);
+  kputc('\0', &o->names);
 }
 
 // --sc: per-barcode table ----------------------------------------------------------
@@ -831,6 +894,9 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
   samFile *filt_bam = NULL;
   depths = init_depths();
   BGZF *bedGraph_f = NULL;
+  char *bedGraph_fn = NULL;
+  fo_t fo = { 0 };
+  fo.a = -1;
   BGZF *bed_f = NULL;
   peak_cuts_t *peak_cuts = NULL;
   cx_group_t cx = { -1, NULL, 0, 0 };
@@ -843,7 +909,13 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
 
   if (params->bedGraph) {
     bedGraph = init_bedGraph(params);
-    bedGraph_f = init_bedGraph_f(fn, params);
+    bedGraph_f = init_bedGraph_f(fn, params, &bedGraph_fn);
+  }
+
+  if (params->frags_out) {
+    fo.f = init_frags_out_f(fn, params);
+    fo.fwd = params->tn5_fwd;
+    fo.rev = params->tn5_rev;
   }
 
   if (params->bed) {
@@ -960,6 +1032,7 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
     }
     visited[i] = true;
     stats = stats_tid[i];
+    fo.chr = hdr->target_name[i];
     last_start = last_end = 0;
 
     results->seq_sum += stats->size;
@@ -1032,7 +1105,7 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
 
         calc_flag_stats(aln, stats);
         const char *bc = NULL;
-        if (params->sc || params->frags) {
+        if (params->sc || params->frags || params->frags_out) {
           uint8_t *bcp = bam_aux_get(aln, params->sc_tag);
           if (bcp != NULL) bc = bam_aux2Z(bcp);
         }
@@ -1044,6 +1117,7 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
           // Library complexity ignores the duplicate filter.
           const bool pass_nodup = passes_filters_core(aln, qlen, params, false);
           if (stats->type == SEQ_NUCL && pass_nodup) cx_add(&cx, results->nucl_shared, aln, qend, bc_hash(bc));
+          if (fo.f != NULL && pass_nodup && is_leftmost_mate(aln)) fo_add(&fo, aln, bc);
           if (likely(pass_nodup && (params->use_all || params->use_dups || (aln->core.flag & BAM_FDUP) == 0))) {
             stats->filt_n++; results->r_filt++;
             if (cell != NULL) {
@@ -1064,8 +1138,8 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
             }
             flen = llabs(aln->core.isize);
 
-            // TODO: this 255 score thing doesn't always apply to all mappers
-            if (aln->core.qual < 255) { stats->mapq_total += aln->core.qual; stats->mapq_n++; }
+            // MAPQ 255 means missing unless --mapq-255.
+            if (aln->core.qual < 255 || params->mapq255) { stats->mapq_total += aln->core.qual; stats->mapq_n++; }
             stats->qlen_total += qlen;
 
             at = gc = n = 0;
@@ -1187,7 +1261,20 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
                 hts_close(filt_bam);
                 filt_bam = NULL;
               }
-              if (quant != NULL) {
+              if (quant != NULL && params->quant_frag) {
+                // Once per fragment by its span (or the read's, if single-end).
+                quant_peak_index = -1;
+                if ((aln->core.flag & BAM_FPAIRED) == 0 || is_leftmost_mate(aln)) {
+                  const hts_pos_t fend = (aln->core.flag & BAM_FPAIRED) != 0 ?
+                    aln->core.pos + llabs(aln->core.isize) : qend;
+                  quant_beg = max(0, aln->core.pos + quant_tn5_fwd);
+                  quant_end = max(quant_beg + 1, fend - quant_tn5_rev);
+                  quant_peak_index = bed_chr_overlap_ret_idx(peaks_c, quant_beg, quant_end);
+                }
+                if (quant_peak_index >= 0) {
+                  quant->counts[file_index][quant_peak_index]++;
+                }
+              } else if (quant != NULL) {
                 if (params->quant_ins) {
                   if (is_pos_strand(aln)) {
                     quant_beg = max(0, aln->core.pos + quant_tn5_fwd);
@@ -1247,6 +1334,10 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
       purge_and_reset_depths(depths, results->nucl_shared->depths, params->depth_max);
       cx_flush(&cx, results->nucl_shared);
       cx.a = -1;
+      if (fo.f != NULL) {
+        fo_flush(&fo);
+        fo.a = -1;
+      }
       if (bedGraph_f != NULL) {
         purge_and_reset_bedGraph(bedGraph_f, bedGraph, hdr->target_name[i]);
       }
@@ -1297,6 +1388,17 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
   results->nucl = merge_all_stats_by_type(results->seqs, nucl_n, SEQ_NUCL, params);
   results->pltd = merge_all_stats_by_type(results->seqs, pltd_n, SEQ_PLTD, params);
   results->mito = merge_all_stats_by_type(results->seqs, mito_n, SEQ_MITO, params);
+
+  if (bedGraph_f != NULL && (params->bg_rpm || params->bg_scale != 1.0)) {
+    // Values were written as counts; scale now that the total is known.
+    const int64_t nucl_pass = null_get_filt(results->nucl);
+    const double factor = params->bg_scale * (params->bg_rpm ? 1e6 / (double) (nucl_pass > 0 ? nucl_pass : 1) : 1.0);
+    const int closed = bgzf_close(bedGraph_f);
+    bedGraph_f = NULL;
+    if (closed < 0 || rescale_bedGraph(bedGraph_fn, factor, params) < 0) {
+      error(params->qerr, "Failed to rescale bedGraph for '%s'.", fn);
+    }
+  }
 
   // Calculate extra nuclear sequence-only stats
 
@@ -1349,6 +1451,10 @@ run_quaqc_end:
   if (itr != NULL) sam_itr_destroy(itr);
   peak_cuts_destroy(peak_cuts);
   free(cx.k);
+  free(fo.k);
+  free(fo.names.s);
+  if (fo.f != NULL && bgzf_close(fo.f) < 0) error(params->qerr, "Failed to close fragments file for '%s'.", fn);
+  free(bedGraph_fn);
   sc_destroy(sc);
   frags_close(fr);
   free(stats_tid);

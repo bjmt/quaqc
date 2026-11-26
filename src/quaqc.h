@@ -58,6 +58,8 @@
 
 #define DEFAULT_RG_TAG              "RG"
 
+#define DEFAULT_FRAGS_OUT_EXT ".fragments.tsv.gz"
+
 #define DEFAULT_SC_TAG              "CB"
 #define DEFAULT_SC_EXT   ".barcodes.tsv.gz"
 #define DEFAULT_SC_MIN_FRAGS           1
@@ -136,6 +138,11 @@ typedef struct params_t {
   // --frags: fragments file input, with sequence lengths from --chrom-sizes.
   bool frags;
   char *chrom_sizes;
+  // --frags-out: fragments file output.
+  bool frags_out;
+  char *frags_out_dir, *frags_out_ext;
+  bool mapq255, quant_frag, bg_rpm;
+  double bg_scale;
   // --sc: per-barcode table; sc_tss holds the TSS intervals as given.
   bool sc;
   char *tss_fn;

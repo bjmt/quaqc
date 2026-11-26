@@ -170,7 +170,9 @@ experiments.
 ```
 
 Fragments sorted into the size classes used by ATACseqQC. A good library
-usually shows a clear nucleosome ladder.
+usually shows a clear nucleosome ladder. (With `--frags`, fragments are
+Tn5-adjusted and so 8-9 bp shorter than in a BAM, slightly shifting these
+classes.)
 
 ```
   Library complexity

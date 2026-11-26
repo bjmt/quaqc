@@ -159,7 +159,14 @@ enum opts_enum {
   SC_DIR,
   SC_EXT,
   FRAGS,
-  CHROM_SIZES
+  CHROM_SIZES,
+  FRAGS_OUT,
+  FRAGS_OUT_DIR,
+  FRAGS_OUT_EXT,
+  MAPQ_255,
+  QUANT_FRAG,
+  BG_SCALE,
+  BG_RPM
 };
 
 static const char *opts_short = "m:p:n:t:b:2q:o:Sk:K:j:BfhcvJ:0P:T:NDO:AdLi:r:R:VeQ:";
@@ -238,6 +245,13 @@ static struct option opts_long[] = {
   { "sc-ext",        required_argument, 0, SC_EXT        },
   { "frags",         no_argument,       0, FRAGS         },
   { "chrom-sizes",   required_argument, 0, CHROM_SIZES   },
+  { "frags-out",     no_argument,       0, FRAGS_OUT     },
+  { "frags-out-dir", required_argument, 0, FRAGS_OUT_DIR },
+  { "frags-out-ext", required_argument, 0, FRAGS_OUT_EXT },
+  { "mapq-255",      no_argument,       0, MAPQ_255      },
+  { "quant-frag",    no_argument,       0, QUANT_FRAG    },
+  { "bedGraph-scale", required_argument, 0, BG_SCALE     },
+  { "bedGraph-rpm",  no_argument,       0, BG_RPM        },
   { "tn5-fwd",       required_argument, 0, TN5_FWD       },
   { "tn5-rev",       required_argument, 0, TN5_REV       },
   { "omit-gc",       no_argument,       0, OMIT_GC       },
@@ -286,6 +300,7 @@ static void help(void) {
     " -D, --use-dovetails        Allow dovetailing PE reads.\n"
     "     --no-se                Discard SE reads.\n"
     " -q, --mapq           INT   Min read MAPQ score. [%d]\n"
+    "     --mapq-255             Treat MAPQ 255 as a score (e.g. unique) rather than missing.\n"
     "     --min-qlen       INT   Min alignment length. [%d]\n"
     "     --min-flen       INT   Min fragment length. [%d]\n"
     "     --max-qlen       INT   Max alignment length. [%d]\n"
@@ -329,6 +344,9 @@ static void help(void) {
     "     --bedGraph-tn5         Shift 5-prime end coordinates +%d/-%d bases.\n"
     "     --bedGraph-dir   DIR   Directory to output bedGraphs if not that of input.\n"
     "     --bedGraph-ext   STR   Filename extension for bedGraphs. [%s]\n"
+    "     --bedGraph-scale NUM   Multiply bedGraph values by this factor.\n"
+    "     --bedGraph-rpm         Scale bedGraph values to reads per million passing\n"
+    "                            nuclear reads.\n"
     "\n"
     "BED options:\n"
     " -e, --bed                  Output a gzipped BED6 file of passing reads.\n"
@@ -337,11 +355,18 @@ static void help(void) {
     "     --bed-dir        DIR   Directory to output BED files if not that of input.\n"
     "     --bed-ext        STR   Filename extension for BED files. [%s]\n"
     "\n"
+    "Fragments file options:\n"
+    "     --frags-out            Output a fragments file of passing read pairs\n"
+    "                            (chrom, start, end, barcode, count; Tn5-shifted).\n"
+    "     --frags-out-dir  DIR   Directory to output fragments files if not that of input.\n"
+    "     --frags-out-ext  STR   Filename extension for fragments files. [%s]\n"
+    "\n"
     "Quantification options:\n"
     " -Q, --quant          FILE  Output quantification of reads in non-overlapping peaks.\n"
     "     --quant-ins            Quantify based on 5-prime insertion coordinates.\n"
     "     --quant-tn5            Adjust coordinates to account for Tn5 shift (+%d/-%d).\n"
     "     --quant-pn             Use pretty names instead of full file paths.\n"
+    "     --quant-frag           Count fragments (once per pair) instead of reads.\n"
     "\n"
     "Peak calling options:\n"
     "     --call-peaks           Call peaks and write <sample>.narrowPeak.gz.\n"
@@ -390,6 +415,7 @@ static void help(void) {
     , DEFAULT_TSS_SIZE, DEFAULT_TSS_QLEN, TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT
     , DEFAULT_OUT_EXT, DEFAULT_BAM_EXT, DEFAULT_BG_QLEN, TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT, DEFAULT_BG_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT, DEFAULT_BED_EXT
+    , DEFAULT_FRAGS_OUT_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT
     , DEFAULT_PEAKS_EXTSIZE, DEFAULT_PEAKS_LLOCAL
     , DEFAULT_PEAKS_QVAL, DEFAULT_PEAKS_MAX_GAP
@@ -600,6 +626,7 @@ static params_t *init_params(int argc, char **argv) {
   params->rg_tag    = DEFAULT_RG_TAG;
   params->sc_tag    = DEFAULT_SC_TAG;
   params->sc_min_frags = DEFAULT_SC_MIN_FRAGS;
+  params->bg_scale = 1.0;
   params->tn5_fwd   = TN5_FORWARD_SHIFT;
   params->tn5_rev   = TN5_REVERSE_SHIFT;
   params->peaks_max_gap = -1;  // -1 = DEFAULT_PEAKS_MAX_GAP.
@@ -1282,6 +1309,32 @@ static int quaqc_main(int argc, char *argv[]) {
       case FRAGS:
         params->frags = true;
         break;
+      case FRAGS_OUT:
+        params->frags_out = true;
+        break;
+      case FRAGS_OUT_DIR:
+        params->frags_out_dir = optarg;
+        if (!check_dir(params->frags_out_dir)) {
+          quit("Incorrect directory provided to --frags-out-dir.");
+        }
+        break;
+      case FRAGS_OUT_EXT:
+        params->frags_out_ext = optarg;
+        if (strlen(optarg) < 1) quit("--frags-out-ext cannot be an empty string.");
+        break;
+      case MAPQ_255:
+        params->mapq255 = true;
+        break;
+      case QUANT_FRAG:
+        params->quant_frag = true;
+        break;
+      case BG_SCALE:
+        params->bg_scale = parse_dbl(optarg);
+        if (params->bg_scale <= 0.0) quit("--bedGraph-scale must be a positive number.");
+        break;
+      case BG_RPM:
+        params->bg_rpm = true;
+        break;
       case CHROM_SIZES:
         if (params->chrom_sizes != NULL) {
           quit("--chrom-sizes has already been set.");
@@ -1592,6 +1645,12 @@ static int quaqc_main(int argc, char *argv[]) {
     bed_unify(params->peaks);
   }
 
+  if (params->quant_frag && params->quant_ins) {
+    quit("--quant-frag and --quant-ins cannot be used together.");
+  }
+  if ((params->bg_rpm || params->bg_scale != 1.0) && !params->bedGraph) {
+    quit("--bedGraph-scale and --bedGraph-rpm require --bedGraph.");
+  }
   if (params->chrom_sizes != NULL && !params->frags) {
     quit("--chrom-sizes can only be used with --frags.");
   }
@@ -1600,7 +1659,7 @@ static int quaqc_main(int argc, char *argv[]) {
     // A fragment becomes a read pair spanning it, with no sequence or MAPQ,
     // and its ends are already Tn5-adjusted.
     params->omit_gc = true;
-    params->quant_ins = true;
+    if (!params->quant_frag) params->quant_ins = true;
     params->qlen_min = 0;
     params->qlen_max = params->flen_max;
     params->tn5_fwd = params->tn5_rev = 0;
@@ -1740,6 +1799,7 @@ static int quaqc_main(int argc, char *argv[]) {
   if (params->bg_ext == NULL) params->bg_ext = DEFAULT_BG_EXT;
   if (params->bed_ext == NULL) params->bed_ext = DEFAULT_BED_EXT;
   if (params->sc_ext == NULL) params->sc_ext = DEFAULT_SC_EXT;
+  if (params->frags_out_ext == NULL) params->frags_out_ext = DEFAULT_FRAGS_OUT_EXT;
   if (params->peaks_ext == NULL) params->peaks_ext = DEFAULT_PEAKS_EXT;
   if (params->qscore_ext == NULL) params->qscore_ext = DEFAULT_QSCORE_EXT;
   if (params->peaks_extsize == 0) params->peaks_extsize = DEFAULT_PEAKS_EXTSIZE;

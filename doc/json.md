@@ -80,6 +80,10 @@ except `read_groups_tag` and `sc_tag` (strings), and `peaks_gsize` and
 | `peaks_min_len`, `peaks_max_gap` | `--peaks-min-len`, `--peaks-max-gap` (the values actually used, defaults included). |
 | `peaks_split` | `--peaks-split` (0 when not splitting). |
 | `frags`, `chrom_sizes` | `--frags`, and the `--chrom-sizes` file (or null). |
+| `frags_out` | `--frags-out` |
+| `mapq_255` | `--mapq-255` |
+| `quant_frag` | `--quant-frag` |
+| `bedGraph_scale`, `bedGraph_rpm` | `--bedGraph-scale` (1 when unset), `--bedGraph-rpm` |
 | `sc`, `sc_tag`, `sc_min_frags` | `--sc`, `--sc-tag`, `--sc-min-frags` |
 | `tn5_fwd`, `tn5_rev` | `--tn5-fwd`, `--tn5-rev` |
 | `fast_mode`, `low_mem_mode`, `lenient_mode`, `strict_mode`, `nfr_mode`, `nbr_mode`, `footprint_mode`, `chip_mode` | Whether each preset was used. |

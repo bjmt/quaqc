@@ -227,7 +227,7 @@ static void read_line(frags_t *f) {
     f->p_beg = beg;
     f->p_end = end;
     f->bc.l = 0;
-    if (n >= 4 && fl[3][0] != '\0') kputs(fl[3], &f->bc);
+    if (n >= 4 && fl[3][0] != '\0' && strcmp(fl[3], ".") != 0) kputs(fl[3], &f->bc);
     f->p_count = n >= 5 ? strtoll(fl[4], NULL, 10) : 1;
     if (f->p_count < 1) f->p_count = 1;
     f->emitted = 0;

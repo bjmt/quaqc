@@ -178,6 +178,11 @@ The default value is 30.
 Note that reads with MAPQ scores of 255 are classified as unscored and
 will ignore this setting.
 .TP
+\f[B]\-\-mapq\-255\f[R]
+Treat a MAPQ of 255 as a score rather than as missing, so these reads
+are included in the MAPQ stats (some aligners, such as STAR, use 255 for
+uniquely mapped reads).
+.TP
 \f[B]\-\-min\-qlen\f[R]=\f[I]INT\f[R]
 Filter out reads which cover fewer bases on the reference than this
 value for use in the calculation of metrics done after read filtering.
@@ -411,6 +416,15 @@ filename extension.
 The bedGraph will always be Gzipped, so not including \[lq].gz\[rq] will
 still lead to a compressed file.
 .TP
+\f[B]\-\-bedGraph\-scale\f[R]=\f[I]NUM\f[R]
+Multiply the bedGraph values by NUM.
+.TP
+\f[B]\-\-bedGraph\-rpm\f[R]
+Scale the bedGraph values to reads per million passing nuclear reads
+(combined with \f[CR]\-\-bedGraph\-scale\f[R] if both are set).
+The bedGraph is rewritten once at the end of each sample, as the total
+is only known then.
+.TP
 \f[B]\-\-bed\f[R]
 Output a BGZF\-compressed BED6 file of the alignments passing all
 filters within target regions.
@@ -442,6 +456,26 @@ filename extension.
 The BED files will always be Gzipped, so not including \[lq].gz\[rq]
 will still lead to a compressed file.
 .TP
+\f[B]\-\-frags\-out\f[R]
+Output a fragments file of properly paired reads passing all filters
+except the duplicate one, in the format used by Cell Ranger and read by
+\f[CR]\-\-frags\f[R]: \f[CR]chrom start end barcode count\f[R], sorted
+by position.
+Each pair is counted once, with \f[CR]count\f[R] the number of copies of
+the fragment within its barcode (duplicates included), and the barcode
+taken from \f[CR]\-\-sc\-tag\f[R] (or \[lq].\[rq] when absent).
+The ends are Tn5\-shifted by \f[CR]\-\-tn5\-fwd\f[R] and
+\f[CR]\-\-tn5\-rev\f[R] as in Cell Ranger, so fragments are 8 bp shorter
+than their pairs by default.
+.TP
+\f[B]\-\-frags\-out\-dir\f[R]=\f[I]DIR\f[R]
+As per the \f[CR]\-\-keep\-dir\f[R] option, change the output directory
+for the fragments files.
+.TP
+\f[B]\-\-frags\-out\-ext\f[R]=\f[I]STR\f[R]
+As per the \f[CR]\-\-keep\-ext\f[R] option, change the default fragments
+file extension (.fragments.tsv.gz).
+.TP
 \f[B]\-\-quant\f[R]=\f[I]FILE\f[R]
 Output a TSV file of counts of reads in the provided peaks
 (\f[CR]\-\-peaks\f[R]) BED file.
@@ -467,6 +501,11 @@ transposase offset (+4/\-4), as per the \f[CR]\-\-tss\-tn5\f[R] option,
 before it is used to check for an overlap with a peak range.
 This option is applied before \f[CR]\-\-quant\-ins\f[R], if that is
 used.
+.TP
+\f[B]\-\-quant\-frag\f[R]
+Count each fragment once, by its span, instead of each read (single\-end
+reads are counted by their alignment).
+Cannot be combined with \f[CR]\-\-quant\-ins\f[R].
 .TP
 \f[B]\-\-quant\-pn\f[R]
 By default, the full filename and any directories included in the
@@ -601,6 +640,11 @@ and as there are no sequences or MAPQ scores, GC content is not
 calculated and MAPQ shows as missing.
 \[lq]Alignment\[rq] sizes are those of the fragments, read depth counts
 each fragment once, and FRiP and \f[CR]\-\-quant\f[R] count insertions.
+Note that Tn5\-adjusted fragments are 8\-9 bp shorter than the read
+pairs they come from (Cell Ranger uses +4/\-5, \f[CR]\-\-frags\-out\f[R]
++4/\-4), which shifts the fragment size stats, size classes and
+\f[CR]\-\-min\-flen\f[R]/\f[CR]\-\-max\-flen\f[R] filtering, so these
+are not directly comparable with reports from BAMs.
 Cannot be combined with \f[CR]\-\-keep\f[R].
 .TP
 \f[B]\-\-chrom\-sizes\f[R]=\f[I]FILE\f[R]

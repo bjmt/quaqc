@@ -150,6 +150,11 @@ accomplished using `samtools` in the following manner during alignment:
     reads with MAPQ scores of 255 are classified as unscored and
     will ignore this setting.
 
+**\--mapq-255**
+:   Treat a MAPQ of 255 as a score rather than as missing, so these reads
+    are included in the MAPQ stats (some aligners, such as STAR, use 255 for
+    uniquely mapped reads).
+
 **\--min-qlen**=*INT*
 :   Filter out reads which cover fewer bases on the reference than this value
     for use in the calculation of metrics done after read filtering. The
@@ -351,6 +356,14 @@ accomplished using `samtools` in the following manner during alignment:
     extension. The bedGraph will always be Gzipped, so not including ".gz"
     will still lead to a compressed file.
 
+**\--bedGraph-scale**=*NUM*
+:   Multiply the bedGraph values by NUM.
+
+**\--bedGraph-rpm**
+:   Scale the bedGraph values to reads per million passing nuclear reads
+    (combined with `--bedGraph-scale` if both are set). The bedGraph is
+    rewritten once at the end of each sample, as the total is only known then.
+
 **\--bed**
 :   Output a BGZF-compressed BED6 file of the alignments passing all filters
     within target regions. The file is gzip-readable and `tabix`-indexable
@@ -379,6 +392,24 @@ accomplished using `samtools` in the following manner during alignment:
     extension. The BED files will always be Gzipped, so not including ".gz"
     will still lead to a compressed file.
 
+**\--frags-out**
+:   Output a fragments file of properly paired reads passing all filters
+    except the duplicate one, in the format used by Cell Ranger and read by
+    `--frags`: `chrom start end barcode count`, sorted by position. Each pair
+    is counted once, with `count` the number of copies of the fragment within
+    its barcode (duplicates included), and the barcode taken from `--sc-tag`
+    (or "." when absent). The ends are Tn5-shifted by `--tn5-fwd` and
+    `--tn5-rev` as in Cell Ranger, so fragments are 8 bp shorter than their
+    pairs by default.
+
+**\--frags-out-dir**=*DIR*
+:   As per the `--keep-dir` option, change the output directory for the
+    fragments files.
+
+**\--frags-out-ext**=*STR*
+:   As per the `--keep-ext` option, change the default fragments file
+    extension (.fragments.tsv.gz).
+
 **\--quant**=*FILE*
 :   Output a TSV file of counts of reads in the provided peaks (`--peaks`) BED
     file. Ending the filename with ".gz" will cause quaqc to gzip the file.
@@ -399,6 +430,11 @@ accomplished using `samtools` in the following manner during alignment:
     the transposase offset (+4/-4), as per the `--tss-tn5` option,
     before it is used to check for an overlap with a peak range. This option
     is applied before `--quant-ins`, if that is used.
+
+**\--quant-frag**
+:   Count each fragment once, by its span, instead of each read (single-end
+    reads are counted by their alignment). Cannot be combined with
+    `--quant-ins`.
 
 **\--quant-pn**
 :   By default, the full filename and any directories included in the provided
@@ -508,6 +544,10 @@ accomplished using `samtools` in the following manner during alignment:
     there are no sequences or MAPQ scores, GC content is not calculated and
     MAPQ shows as missing. "Alignment" sizes are those of the fragments, read
     depth counts each fragment once, and FRiP and `--quant` count insertions.
+    Note that Tn5-adjusted fragments are 8-9 bp shorter than the read pairs
+    they come from (Cell Ranger uses +4/-5, `--frags-out` +4/-4), which shifts
+    the fragment size stats, size classes and `--min-flen`/`--max-flen`
+    filtering, so these are not directly comparable with reports from BAMs.
     Cannot be combined with `--keep`.
 
 **\--chrom-sizes**=*FILE*

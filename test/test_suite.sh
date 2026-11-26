@@ -1367,6 +1367,62 @@ test_frags_matches_bam() {
   done
 }
 
+# --- --frags-out, --quant-frag, --mapq-255, --bedGraph-scale ---
+
+test_frags_out() {
+  local d="$1"
+  # Two copies of one fragment in A-1 (one flagged duplicate), one in B-1.
+  {
+    chr_header chr1 5000
+    pe_pair a1 chr1 101 50 201 50 42 | _cb A-1
+    pe_pair a2 chr1 101 50 201 50 42 1024 1024 | _cb A-1
+    pe_pair b1 chr1 101 50 201 50 42 | _cb B-1
+    pe_pair c1 chr1 1001 50 1101 50 42
+  } | make_bam "$d/fo.bam"
+  "$QUAQC" -0 --frags-out --frags-out-dir "$d" "$d/fo.bam" >/dev/null || return 1
+  # Fragment [100, 250) shifted by +4/-4.
+  assert_eq "fragments" "$(gzip -dc "$d/fo.fragments.tsv.gz" | tr '\t\n' ' ;')" \
+    "chr1 104 246 A-1 2;chr1 104 246 B-1 1;chr1 1004 1146 . 1;"
+}
+
+test_quant_frag() {
+  local d="$1"
+  {
+    chr_header chr1 5000
+    pe_pair p1 chr1 101 50 201 50 42
+    pe_pair p2 chr1 151 50 251 50 42
+  } | make_bam "$d/q.bam"
+  printf 'chr1\t90\t400\tpk1\n' > "$d/peaks.bed"
+  "$QUAQC" -0 --peaks "$d/peaks.bed" --quant "$d/reads.tsv" "$d/q.bam" >/dev/null || return 1
+  "$QUAQC" -0 --peaks "$d/peaks.bed" --quant "$d/frags.tsv" --quant-frag "$d/q.bam" >/dev/null || return 1
+  assert_eq "reads" "$(awk '$1 == "pk1" {print $2}' "$d/reads.tsv")" "4" || return 1
+  assert_eq "fragments" "$(awk '$1 == "pk1" {print $2}' "$d/frags.tsv")" "2"
+}
+
+test_mapq_255() {
+  local d="$1"
+  {
+    chr_header chr1 5000
+    se_read a chr1 101 50 255
+    se_read b chr1 201 50 255
+  } | make_bam "$d/m.bam"
+  "$QUAQC" -0 -q 0 --json "$d/a.json" "$d/m.bam" >/dev/null || return 1
+  "$QUAQC" -0 -q 0 --mapq-255 --json "$d/b.json" "$d/m.bam" >/dev/null || return 1
+  local mq="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['mapq']"
+  assert_eq "missing by default" "$(jq_get "$d/a.json" "${mq}['no_mapq_n']")" "2" || return 1
+  assert_eq "--mapq-255 missing" "$(jq_get "$d/b.json" "${mq}['no_mapq_n']")" "0" || return 1
+  assert_eq "--mapq-255 average" "$(jq_get "$d/b.json" "${mq}['score_average']")" "255.0"
+}
+
+test_bedgraph_scale() {
+  local d="$1"
+  mkdir -p "$d/a" "$d/b"
+  "$QUAQC" -0 -B --bedGraph-dir "$d/a" "$TESTDIR/reads.bam" >/dev/null || return 1
+  "$QUAQC" -0 -B --bedGraph-scale 2 --bedGraph-dir "$d/b" "$TESTDIR/reads.bam" >/dev/null || return 1
+  assert_eq "doubled" "$(gzip -dc "$d/a/reads.bedGraph.gz" | awk '{print $1, $2, $3, 2 * $4}' | cksum)" \
+    "$(gzip -dc "$d/b/reads.bedGraph.gz" | awk '{print $1, $2, $3, $4}' | cksum)"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1509,6 +1565,10 @@ for t in \
   frags_inferred_sizes \
   frags_unsorted \
   frags_matches_bam \
+  frags_out \
+  quant_frag \
+  mapq_255 \
+  bedgraph_scale \
 ; do
   run_test "$t"
 done

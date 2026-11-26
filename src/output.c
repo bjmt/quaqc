@@ -28,6 +28,7 @@
 #include <inttypes.h>
 #include "htslib/sam.h"
 #include "htslib/bgzf.h"
+#include "bgzio.h"
 #include "quaqc.h"
 #include "zlib.h"
 #include "hash.h"
@@ -188,7 +189,7 @@ init_filtered_bam_fail:
 
 // --bedGraph ----------------------------------------------------------------------
 
-BGZF *init_bedGraph_f(const char *fn, const params_t *params) {
+BGZF *init_bedGraph_f(const char *fn, const params_t *params, char **path) {
   char *bg_fn = make_new_fn(fn, params->bg_dir, params->bg_ext, true);
   if (check_if_matching_fn(fn, bg_fn)) {
     error(params->qerr, "bedGraph file cannot have an identical path as input '%s'.", fn);
@@ -201,9 +202,62 @@ BGZF *init_bedGraph_f(const char *fn, const params_t *params) {
     free(bg_fn);
     return NULL;
   }
-  free(bg_fn);
+  *path = bg_fn;
   attach_pool_bgzf(bg, params);
   return bg;
+}
+
+// Multiplies the value column of a finished bedGraph by factor, in place.
+int rescale_bedGraph(const char *path, const double factor, const params_t *params) {
+  BGZF *in = bgzf_open(path, "r");
+  char *tmp = alloc(strlen(path) + 5);
+  sprintf(tmp, "%s.tmp", path);
+  BGZF *out = bgzf_open(tmp, "w");
+  if (in == NULL || out == NULL) {
+    if (in != NULL) bgzf_close(in);
+    if (out != NULL) bgzf_close(out);
+    free(tmp);
+    return -1;
+  }
+  attach_pool_bgzf(out, params);
+  kstring_t s = { 0, 0, NULL };
+  int ret;
+  while ((ret = bgzf_getline(in, '\n', &s)) >= 0) {
+    char *tab = strrchr(s.s, '\t');
+    if (tab == NULL) continue;
+    *tab = '\0';
+    bgzf_printf(out, "%s\t%.6g\n", s.s, strtod(tab + 1, NULL) * factor);
+  }
+  free(s.s);
+  bgzf_close(in);
+  const int closed = bgzf_close(out);
+  if (ret < -1 || closed < 0 || rename(tmp, path) != 0) {
+    remove(tmp);
+    free(tmp);
+    return -1;
+  }
+  free(tmp);
+  return 0;
+}
+
+// --frags-out ----------------------------------------------------------------------
+
+BGZF *init_frags_out_f(const char *fn, const params_t *params) {
+  char *fo_fn = make_new_fn(fn, params->frags_out_dir, params->frags_out_ext, true);
+  if (check_if_matching_fn(fn, fo_fn)) {
+    error(params->qerr, "Fragments file cannot have an identical path as input '%s'.", fn);
+    free(fo_fn);
+    return NULL;
+  }
+  BGZF *fo = bgzf_open(fo_fn, "w");
+  if (fo == NULL) {
+    error(params->qerr, "Cannot create fragments file '%s': %s", fo_fn, strerror(errno));
+    free(fo_fn);
+    return NULL;
+  }
+  free(fo_fn);
+  attach_pool_bgzf(fo, params);
+  return fo;
 }
 
 // --bed ----------------------------------------------------------------------
@@ -489,6 +543,11 @@ int init_json(const params_t *params) {
       params->peaks_max_gap >= 0 ? params->peaks_max_gap : DEFAULT_PEAKS_MAX_GAP);
   fjson_write(fjson, "    \"peaks_split\": %g,\n", params->peaks_split_prom);
   fjson_write(fjson, "    \"frags\": %s,\n", strbool(params->frags));
+  fjson_write(fjson, "    \"frags_out\": %s,\n", strbool(params->frags_out));
+  fjson_write(fjson, "    \"mapq_255\": %s,\n", strbool(params->mapq255));
+  fjson_write(fjson, "    \"quant_frag\": %s,\n", strbool(params->quant_frag));
+  fjson_write(fjson, "    \"bedGraph_scale\": %g,\n", params->bg_scale);
+  fjson_write(fjson, "    \"bedGraph_rpm\": %s,\n", strbool(params->bg_rpm));
   if (params->chrom_sizes != NULL) {
     fjson_write(fjson, "    \"chrom_sizes\": \"%s\",\n", json_esc(params->chrom_sizes));
   } else {
@@ -762,7 +821,7 @@ int append_json_result(char *fn, results_t *results, const params_t *params) {
     fjson_write(fjson, "            },\n");
   }
   fjson_write(fjson, "            \"mapq\": {\n");
-  fjson_write(fjson, "              \"no_mapq_n\": %d,\n", results->nucl_shared->mapqs[255]);
+  fjson_write(fjson, "              \"no_mapq_n\": %d,\n", params->mapq255 ? 0 : results->nucl_shared->mapqs[255]);
   fjson_write(fjson, "              \"score_average\": %f,\n", null_get(results->nucl, avg_mapq2));
   fjson_write(fjson, "              \"score_min\": %"PRId64",\n", null_get(results->nucl, min_mapq));
   fjson_write(fjson, "              \"score_1st_pctile\": %"PRId64",\n", null_get(results->nucl, pct1_mapq));
@@ -1447,7 +1506,7 @@ int print_results(char *fn, results_t *results, const params_t *params) {
     }
   }
   fputc('\n', fout);
-  int no_mapq = results->nucl_shared->mapqs[255];
+  int no_mapq = params->mapq255 ? 0 : results->nucl_shared->mapqs[255];
   double no_mapq_pct = calc_pct(no_mapq, results->r_seen);
   printWS(WS, fout);
   fprintf(fout, "Alignment MAPQ\n");

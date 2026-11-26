@@ -48,6 +48,16 @@ CHANGES IN DEVELOPMENT VERSION
   system-wide shared libdeflate instead (see INSTALL); builds against a
   system-wide HTSlib (hts_dyn=1, as for Bioconda) are unaffected.
 
+* Added --frags-out to write a Cell Ranger-style fragments file (with
+  barcodes and duplicate counts) from a BAM, which --frags can read back.
+  As with Cell Ranger's files, the ends are Tn5-adjusted, so fragment sizes
+  from fragments files are 8-9 bp shorter than from the same BAM.
+
+* Added --bedGraph-scale and --bedGraph-rpm to scale bedGraph values.
+
+* Added --quant-frag to count fragments instead of reads with --quant, and
+  --mapq-255 to treat MAPQ 255 as a score rather than missing.
+
 * Added --frags to read fragments files (e.g. from Cell Ranger) instead of
   BAMs, with sequence lengths from --chrom-sizes (or a FASTA index), or else
   from the largest fragment ends. Each fragment counts as a read pair with an
