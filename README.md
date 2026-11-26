@@ -60,6 +60,10 @@ and adjusts the effective genome size accordingly. See the
 Note that quaqc can also save the final reads passing all filters to a new BAM
 file via the `-S/--keep` flag. (This will increase the runtime.)
 
+Several BAMs can be processed in parallel with `-j/--threads`, and any threads
+beyond the number of samples are used for decompressing and compressing files,
+so even a single sample benefits (e.g. `quaqc -j 4 Sample.bam`).
+
 ## quaqcr
 
 The companion R package [`quaqcr`](https://github.com/bjmt/quaqcr) can run
@@ -118,8 +122,10 @@ is estimated from the genome-wide insertion rate and a `--peaks-llocal` window
 Benjamini-Hochberg q-values using the cutoff set by `--peaks-qval` (0.05 by
 default, as in `macs3 callpeak`). Adding `--peaks-qscore` will additionally
 write a -log10(q) bedGraph track. When `--peaks` is not supplied, the called
-peaks are also used for FRIP in the report. Peak calling requires a second
-pass through each BAM.
+peaks are also used for FRIP in the report. The insertion sites needed for
+peak calling are collected during the QC pass, so the BAM is only read once
+(unless `--low-mem` is set, in which case it is re-read one chromosome at a
+time).
 
 By default, the effective genome size used for both the background rate and the
 q-value correction is the effective nuclear genome size reported by quaqc (the
@@ -170,8 +176,9 @@ quaqc -0 --peaks peaks.bed --quant counts.tsv --quant-ins --quant-tn5 *.bam
 
 This writes a TSV count matrix. `--quant-ins` counts overlaps at the 5-prime
 insertion coordinate, and `--quant-tn5` applies the Tn5 offset before checking
-overlaps. Read filters are applied during counting, so a separate filtered
-BAM is unnecessary.
+overlaps. Alternatively, `--quant-frag` counts each fragment once (by its
+full span) instead of each read. Read filters are applied during
+counting, so a separate filtered BAM is unnecessary.
 
 ### Creating bedGraph files centered around the 5-prime ends of reads
 
@@ -192,19 +199,78 @@ quaqc --bedGraph --bedGraph-tn5 --bedGraph-qlen 1 Sample.bam
 
 See [Tn5 offsets](#tn5-offsets) for the defaults and how to override them.
 
-### Filtering a single-cell ATAC-seq BAM by cell type
+The values are raw read counts by default. To compare tracks between samples,
+`--bedGraph-rpm` scales them to reads per million passing nuclear reads, and
+`--bedGraph-rpm-peaks` to reads per million in `--peaks` (which also accounts
+for samples having different FRiP values). `--bedGraph-scale` multiplies the
+values by any other factor, such as a size factor from DESeq2.
 
-Using a set of barcodes, quaqc can subset a BAM by making use of the `--rg-list` and
-`--keep` options. For example, using the `CB` SAM tag for cell
-barcodes:
+### Single-cell QC
+
+For single-cell ATAC-seq, `--sc` writes a table of per-barcode metrics
+alongside the usual report:
 
 ```sh
-quaqc -0 -A --rg-list barcodes.txt --rg-tag CB --keep --keep-ext .MyCellType.bam Sample.bam
+quaqc --sc --peaks peaks.bed --tss tss.bed --sc-whitelist cells.txt Sample.bam
+# -> Sample.quaqc.txt, Sample.barcodes.tsv.gz
+```
+
+Barcodes are taken from the `CB` tag by default (see `--sc-tag`), and the
+table has one row per barcode with its read and fragment counts, duplicates,
+organelle and blacklist fractions, FRiP, TSS enrichment and nucleosome ratio.
+Note that the per-cell TSS enrichment is calculated as in Signac, so it is not
+directly comparable with the TSS enrichment in the report. The optional
+`--sc-whitelist` restricts both the report and the table to a list of
+barcodes (such as those called as cells), one per line or in the first
+column of a CSV. These must match the barcodes in the BAM exactly, so for
+Cell Ranger output this means keeping the "-1" suffix. Without a whitelist,
+`--sc-min-frags` can be used to leave out barcodes with very few fragments.
+The table can be read into R with `read_barcodes()` from
+[`quaqcr`](https://github.com/bjmt/quaqcr), e.g. for a knee plot of
+fragments per barcode.
+
+### Filtering a single-cell ATAC-seq BAM by cell type
+
+Using a set of barcodes, quaqc can subset a BAM by making use of the
+`--sc-whitelist` and `--keep` options:
+
+```sh
+quaqc -0 -A --sc-whitelist barcodes.txt --keep --keep-ext .MyCellType.bam Sample.bam
 ```
 
 The `-0` flag prevents quaqc from creating a QC report, thus making the output BAM
 the only file created by quaqc. The `-A` flag can be used if this BAM has already been
-filtered, and no additional filtering is desired.
+filtered, and no additional filtering is desired. (The barcodes are read from the
+`CB` tag; use `--sc-tag` if they are stored elsewhere. Older versions of quaqc can
+do the same with `--rg-list barcodes.txt --rg-tag CB`.)
+
+### Working with fragments files
+
+quaqc can also run directly on fragments files (such as the
+`fragments.tsv.gz` from Cell Ranger, or those used by ArchR and Signac)
+instead of BAMs:
+
+```sh
+quaqc --frags --chrom-sizes genome.fa.fai --frags-tn5 4,5 --sc fragments.tsv.gz
+```
+
+Each fragment is treated as a properly paired read pair, so most of the
+report is the same as for a BAM, but as fragments files have no sequences or
+MAPQ scores the GC content and MAPQ stats are left out. `--chrom-sizes` gives
+the sequence names and lengths (a FASTA index works); without it, these are
+inferred from the fragments themselves. As the fragment ends are already
+shifted for Tn5, they are a few bases shorter than the read pairs they came
+from, so `--frags-tn5` adds the shift back to the fragment sizes (4,5 for
+Cell Ranger) to make them comparable with reports from BAMs.
+
+Going the other way, `--frags-out` writes a fragments file from a BAM using
+quaqc's read filters, with the duplicate counts and barcodes (if any) in the
+last two columns:
+
+```sh
+quaqc -0 --frags-out Sample.bam
+# -> Sample.fragments.tsv.gz
+```
 
 ### Comparing read quality thresholds
 
