@@ -58,6 +58,10 @@
 
 #define DEFAULT_RG_TAG              "RG"
 
+#define DEFAULT_SC_TAG              "CB"
+#define DEFAULT_SC_EXT   ".barcodes.tsv.gz"
+#define DEFAULT_SC_MIN_FRAGS           1
+
 // Tn5 shifts: +4/-4 since 1.7 (symmetric for the 9-bp stagger), +4/-5 before.
 #define TN5_FORWARD_SHIFT              4
 #define TN5_REVERSE_SHIFT              4
@@ -129,12 +133,19 @@ typedef struct params_t {
   int threads, depth_max, qhist_max, fhist_max, tss_size, tss_qlen, bg_qlen;
   // --threads beyond one per sample: shared BGZF (de)compression pool.
   int io_threads;
+  // --sc: per-barcode table; sc_tss holds the TSS intervals as given.
+  bool sc;
+  char *tss_fn;
+  void *sc_tss;
+  char *sc_tag, *sc_dir, *sc_ext;
+  int sc_min_frags;
   htsThreadPool tpool;
   bool use_2nd, use_chi, use_nomate, use_dups, use_all;
   bool lenient, strict, nfr, nbr, use_dovetail;
   bool no_se, no_out, save, bedGraph, bg_tn5, tn5_shift, omit_gc, omit_depth;
   bool bed, bed_ins, bed_tn5, quant_ins, quant_tn5, quant_pn;
   bool fast, qerr, v, vv, footprint, low_mem, chip;
+  bool trg_owned;  // trg keys were allocated (-R), not taken from argv (-r)
 } params_t;
 
 // Use one instance of this struct for all nuclear chromosomes.
@@ -190,6 +201,9 @@ typedef struct results_t {
   // when the called peaks were also used as the FRiP/quant peak set.
   int64_t peaks_called;
   bool peaks_auto;
+  // --sc: barcodes seen and written, and reads lacking the barcode tag.
+  int64_t sc_seen, sc_written, sc_untagged;
+  char *sc_fn;
   globals_t *nucl_shared;
   char **seq_names;
   stats_t *seqs;

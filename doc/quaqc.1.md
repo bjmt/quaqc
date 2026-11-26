@@ -496,6 +496,37 @@ accomplished using `samtools` in the following manner during alignment:
 :   As per the `--keep-ext` option, change the default qscore bedGraph
     filename extension. The file is always Gzipped.
 
+**\--sc**
+:   Write a per-barcode QC table for single-cell data, grouping reads by the
+    cell barcode tag (see `--sc-tag`). This is a Gzipped TSV with one row per
+    barcode, sorted by fragment count, with the columns `barcode`, `reads`,
+    `passing_filters`, `fragments` (passing nuclear fragments), `duplicates`,
+    `mito_fraction`, `plastid_fraction`, `blacklist_fraction` (reads outside
+    `--target-list` or inside `--blacklist`), `frip` (requires `--peaks`),
+    `tss_enrichment` (requires `--tss`) and `nucleosome_ratio` (mono-nucleosomal
+    over nucleosome-free fragments). Unavailable values are written as NA.
+    The per-cell TSS enrichment is calculated as in Signac: Tn5 insertions
+    within 50 bp of a TSS over those in the outermost 100 bp of the
+    `--tss-size` window, per base. This differs from the TSS enrichment in the
+    report, so the two are not directly comparable. Reads without the tag are
+    left out of the table but not the report. Combine with `--rg-tag` and
+    `-r/-R` to only consider certain barcodes.
+
+**\--sc-tag**=*STR*
+:   The tag holding the cell barcode. The default is CB.
+
+**\--sc-min-frags**=*INT*
+:   Only write barcodes with at least this many passing nuclear fragments.
+    The default is 1.
+
+**\--sc-dir**=*DIR*
+:   As per the `--keep-dir` option, change the default output directory for
+    the barcode tables.
+
+**\--sc-ext**=*STR*
+:   As per the `--keep-ext` option, change the default barcode table filename
+    extension. The default is .barcodes.tsv.gz.
+
 **\--tn5-fwd**=*INT*
 :   Set the forward-strand Tn5 offset (default: 4 bp). This value is added
     to the 5-prime coordinate when `--tss-tn5`, `--bedGraph-tn5`,

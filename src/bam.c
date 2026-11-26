@@ -35,6 +35,7 @@
 #include "output.h"
 #include "peaks.h"
 #include "bgzio.h"
+#include "htslib/khash.h"
 
 // Chimeric reads: one primary fragment, the rest supplementary (0x800).
 // Multi-mapped reads: one primary alignment, the rest secondary (0x100).
@@ -626,6 +627,150 @@ static stats_t *merge_all_stats_by_type(stats_t *seqs, const int n, enum seq_typ
   }
 }
 
+// --sc: per-barcode table ----------------------------------------------------------
+
+KHASH_MAP_INIT_STR(bc, uint32_t)
+
+typedef struct {
+  uint32_t reads, dups, excluded, pass, pass_nucl, pass_mito, pass_pltd;
+  uint32_t frags, nfr, mono, rip, tss_center, tss_flank;
+} sc_cell_t;
+
+typedef struct {
+  khash_t(bc) *h;
+  char **names;
+  sc_cell_t *cells;
+  uint32_t n, m;
+  int64_t untagged;
+} sc_t;
+
+typedef struct { const char *name; const sc_cell_t *c; } sc_row_t;
+
+static sc_t *sc_init(void) {
+  sc_t *sc = alloc(sizeof(sc_t));
+  sc->h = kh_init(bc);
+  return sc;
+}
+
+static void sc_destroy(sc_t *sc) {
+  if (sc == NULL) return;
+  for (uint32_t i = 0; i < sc->n; i++) free(sc->names[i]);
+  free(sc->names);
+  free(sc->cells);
+  kh_destroy(bc, sc->h);
+  free(sc);
+}
+
+// The read's barcode entry, or NULL if it has none or fails -r/-R.
+static sc_cell_t *sc_cell(sc_t *sc, const bam1_t *aln, const params_t *params) {
+  if (!use_rg(aln, params)) return NULL;
+  uint8_t *p = bam_aux_get(aln, params->sc_tag);
+  const char *bc = p != NULL ? bam_aux2Z(p) : NULL;
+  if (bc == NULL) {
+    sc->untagged++;
+    return NULL;
+  }
+  int absent;
+  khint_t k = kh_put(bc, sc->h, bc, &absent);
+  if (absent < 0) quit("Out of memory.");
+  if (absent) {
+    if (sc->n == sc->m) {
+      sc->m = sc->m ? 2 * sc->m : 1024;
+      char **names = realloc(sc->names, sc->m * sizeof(char *));
+      sc_cell_t *cells = realloc(sc->cells, sc->m * sizeof(sc_cell_t));
+      if (names == NULL || cells == NULL) quit("Out of memory.");
+      sc->names = names; sc->cells = cells;
+    }
+    char *name = strdup(bc);
+    if (name == NULL) quit("Out of memory.");
+    kh_key(sc->h, k) = name;
+    kh_val(sc->h, k) = sc->n;
+    sc->names[sc->n] = name;
+    memset(&sc->cells[sc->n], 0, sizeof(sc_cell_t));
+    sc->n++;
+  }
+  sc_cell_t *c = &sc->cells[kh_val(sc->h, k)];
+  c->reads++;
+  if ((aln->core.flag & BAM_FDUP) != 0) c->dups++;
+  return c;
+}
+
+// Per-cell TSS enrichment (as in Signac): insertions within 50 bp of a TSS over
+// those in the outer 100 bp of the --tss-size window, per bp, over all TSSs.
+#define SC_TSS_CENTER 50
+#define SC_TSS_FLANK 100
+
+static void sc_add_tss(sc_cell_t *c, const hts_pos_t *tss, const int n, const hts_pos_t ins,
+    const hts_pos_t reach) {
+  int lo = 0, hi = n;
+  while (lo < hi) {
+    const int mid = lo + (hi - lo) / 2;
+    if (tss[mid] < ins - reach) lo = mid + 1; else hi = mid;
+  }
+  for (int i = lo; i < n && tss[i] <= ins + reach; i++) {
+    const hts_pos_t d = ins > tss[i] ? ins - tss[i] : tss[i] - ins;
+    if (d <= SC_TSS_CENTER) c->tss_center++;
+    else if (d > reach - SC_TSS_FLANK) c->tss_flank++;
+  }
+}
+
+static int cmp_pos_t(const void *x, const void *y) {
+  const hts_pos_t a = *(const hts_pos_t *) x, b = *(const hts_pos_t *) y;
+  return a < b ? -1 : (a > b ? 1 : 0);
+}
+
+static int cmp_sc_row(const void *x, const void *y) {
+  const sc_row_t *a = x, *b = y;
+  if (a->c->frags != b->c->frags) return a->c->frags > b->c->frags ? -1 : 1;
+  if (a->c->pass != b->c->pass) return a->c->pass > b->c->pass ? -1 : 1;
+  return strcmp(a->name, b->name);
+}
+
+static void fmt_ratio(char *buf, const size_t n, const bool ok, const double num, const double den) {
+  if (!ok || den <= 0) snprintf(buf, n, "NA");
+  else snprintf(buf, n, "%.6g", num / den);
+}
+
+// Rows with at least --sc-min-frags fragments, most fragments first.
+static void sc_write(sc_t *sc, const char *fn, const params_t *params, results_t *results) {
+  results->sc_seen = sc->n;
+  results->sc_untagged = sc->untagged;
+  char *path = NULL;
+  BGZF *f = init_sc_f(fn, params, &path);
+  if (f == NULL) return;
+  results->sc_fn = path;
+  sc_row_t *rows = alloc(sizeof(sc_row_t) * (sc->n > 0 ? sc->n : 1));
+  uint32_t nr = 0;
+  for (uint32_t i = 0; i < sc->n; i++) {
+    if (sc->cells[i].frags >= (uint32_t) params->sc_min_frags) {
+      rows[nr].name = sc->names[i];
+      rows[nr].c = &sc->cells[i];
+      nr++;
+    }
+  }
+  qsort(rows, nr, sizeof(sc_row_t), cmp_sc_row);
+  const bool region = params->tlist != NULL || params->blist != NULL;
+  const bool tss = params->sc_tss != NULL && params->tss_size / 2 > SC_TSS_CENTER + SC_TSS_FLANK;
+  bgzf_puts(f, "barcode\treads\tpassing_filters\tfragments\tduplicates\tmito_fraction\t"
+      "plastid_fraction\tblacklist_fraction\tfrip\ttss_enrichment\tnucleosome_ratio\n");
+  char mito[32], pltd[32], bl[32], frip[32], tes[32], nuc[32];
+  for (uint32_t i = 0; i < nr; i++) {
+    const sc_cell_t *c = rows[i].c;
+    fmt_ratio(mito, sizeof(mito), true, c->pass_mito, c->pass);
+    fmt_ratio(pltd, sizeof(pltd), true, c->pass_pltd, c->pass);
+    fmt_ratio(bl, sizeof(bl), region, c->excluded, c->reads);
+    fmt_ratio(frip, sizeof(frip), params->peaks != NULL, c->rip, c->pass_nucl);
+    fmt_ratio(tes, sizeof(tes), tss && c->tss_flank > 0,
+        c->tss_center / (2.0 * SC_TSS_CENTER + 1.0), c->tss_flank / (2.0 * SC_TSS_FLANK));
+    fmt_ratio(nuc, sizeof(nuc), true, c->mono, c->nfr);
+    bgzf_printf(f, "%s\t%u\t%u\t%u\t%u\t%s\t%s\t%s\t%s\t%s\t%s\n", rows[i].name,
+        c->reads, c->pass, c->frags, c->dups, mito, pltd, bl, frip, tes, nuc);
+  }
+  results->sc_written = nr;
+  free(rows);
+  if (bgzf_close(f) < 0) error(params->qerr, "Failed to close barcode table for '%s'.", fn);
+}
+
 // Shared with peaks.c ----------------------------------------------------------------------
 // The single source of truth for the peak-calling read set and insertion sites.
 
@@ -671,6 +816,9 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
   BGZF *bed_f = NULL;
   peak_cuts_t *peak_cuts = NULL;
   cx_group_t cx = { -1, NULL, 0, 0 };
+  sc_t *sc = params->sc ? sc_init() : NULL;
+  hts_pos_t *sc_tss = NULL;
+  int sc_tss_n = 0, sc_tss_m = 0;
 
   if (params->bedGraph) {
     bedGraph = init_bedGraph(params);
@@ -805,6 +953,22 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
       const void *blist_c = bed_chr(params->blist, hdr->target_name[i]);
       const void *peaks_c = bed_chr(params->peaks, hdr->target_name[i]);
       const void *tss_c   = bed_chr(params->tss,   hdr->target_name[i]);
+      sc_tss_n = 0;
+      if (sc != NULL && params->sc_tss != NULL) {
+        const void *p = bed_chr(params->sc_tss, hdr->target_name[i]);
+        sc_tss_n = bed_chr_n(p);
+        if (sc_tss_n > sc_tss_m) {
+          free(sc_tss);
+          sc_tss_m = sc_tss_n;
+          sc_tss = alloc(sizeof(hts_pos_t) * sc_tss_m);
+        }
+        for (int k = 0; k < sc_tss_n; k++) {
+          hts_pos_t b, e;
+          bed_chr_range(p, k, &b, &e);
+          sc_tss[k] = b + (e - b) / 2;
+        }
+        qsort(sc_tss, sc_tss_n, sizeof(hts_pos_t), cmp_pos_t);
+      }
       // Matches the chromosomes quaqc_call_peaks() scores.
       const bool keep_cuts = peak_cuts != NULL && stats->type == SEQ_NUCL && stats->actual > 0;
       while ((itr_ret = sam_itr_next(bam, itr, aln)) >= 0) {
@@ -819,6 +983,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
         qlen = bases_covered(aln);
 
         calc_flag_stats(aln, stats);
+        sc_cell_t *cell = sc != NULL ? sc_cell(sc, aln, params) : NULL;
 
         // Post-filter stats
 
@@ -828,6 +993,12 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
           if (stats->type == SEQ_NUCL && pass_nodup) cx_add(&cx, results->nucl_shared, aln, qend);
           if (likely(pass_nodup && (params->use_all || params->use_dups || (aln->core.flag & BAM_FDUP) == 0))) {
             stats->filt_n++; results->r_filt++;
+            if (cell != NULL) {
+              cell->pass++;
+              if (stats->type == SEQ_NUCL) cell->pass_nucl++;
+              else if (stats->type == SEQ_MITO) cell->pass_mito++;
+              else cell->pass_pltd++;
+            }
 
             // Stats for all sequence types
 
@@ -854,7 +1025,9 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
             }
 
             if (params->peaks != NULL) {
-              stats->rip_n += bed_chr_overlap(peaks_c, aln->core.pos, qend);
+              const int in_peak = bed_chr_overlap(peaks_c, aln->core.pos, qend);
+              stats->rip_n += in_peak;
+              if (cell != NULL && stats->type == SEQ_NUCL) cell->rip += in_peak;
             }
 
             // Read stats for nuclear sequences only (nucl_shared)
@@ -862,6 +1035,10 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
             if (stats->type == SEQ_NUCL) {
               if (keep_cuts) {
                 peak_cuts_add(peak_cuts, i, quaqc_insertion_site(aln, qend, hdr->target_len[i], params));
+              }
+              if (cell != NULL && sc_tss_n > 0) {
+                sc_add_tss(cell, sc_tss, sc_tss_n, quaqc_insertion_site(aln, qend, hdr->target_len[i], params),
+                    params->tss_size / 2);
               }
               if (params->tss != NULL) {
                 if (params->tss_qlen == 0) {
@@ -983,12 +1160,18 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
               stats->flen_total += flen;
               if (stats->type == SEQ_NUCL) {
                 results->nucl_shared->frag_sizes[min(flen, params->fhist_max)]++;
+                if (cell != NULL) {
+                  cell->frags++;
+                  if (flen < 100) cell->nfr++;
+                  else if (flen >= 180 && flen <= 247) cell->mono++;
+                }
               }
             }
 
           } // END: if (passes_filters(aln, hdr->target_name[i], qend, params))
         } else {
           stats->bl_n++; results->r_mapped_bl++;
+          if (cell != NULL) cell->excluded++;
         } // END: if (likely(read_is_visible(aln, hdr->target_name[i], qend, params))) {
       } // END: while ((itr_ret = sam_itr_next(bam, itr, aln)) >= 0)
       if (itr_ret < -1) {
@@ -1057,6 +1240,8 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
     calc_nucl_shared_stats(results->nucl, results->nucl_shared, params);
   }
 
+  if (sc != NULL) sc_write(sc, bam->fn, params, results);
+
   // Pass B: MACS3-style no-control peak calling. Totals (nucl->filt_n,
   // nuc_act) are now final; hdr and the BAM index are still open.
   if (params->call_peaks) {
@@ -1091,6 +1276,8 @@ run_quaqc_end:
   if (itr != NULL) sam_itr_destroy(itr);
   peak_cuts_destroy(peak_cuts);
   free(cx.b);
+  sc_destroy(sc);
+  free(sc_tss);
   if (depths != NULL) destroy_depths(depths);
   if (hdr != NULL) sam_hdr_destroy(hdr);
   if (aln != NULL) bam_destroy1(aln);

@@ -223,6 +223,27 @@ BGZF *init_bed_f(const char *fn, const params_t *params) {
   return bed;
 }
 
+// --sc ----------------------------------------------------------------------
+
+// *path receives the file path (caller frees).
+BGZF *init_sc_f(const char *fn, const params_t *params, char **path) {
+  char *sc_fn = make_new_fn(fn, params->sc_dir, params->sc_ext, true);
+  if (check_if_matching_fn(fn, sc_fn)) {
+    error(params->qerr, "Barcode table cannot have an identical path as input '%s'.", fn);
+    free(sc_fn);
+    return NULL;
+  }
+  BGZF *sc = bgzf_open(sc_fn, "w");
+  if (sc == NULL) {
+    error(params->qerr, "Cannot create barcode table '%s': %s", sc_fn, strerror(errno));
+    free(sc_fn);
+    return NULL;
+  }
+  attach_pool_bgzf(sc, params);
+  *path = sc_fn;
+  return sc;
+}
+
 // --call-peaks ----------------------------------------------------------------------
 
 BGZF *init_peaks_f(const char *fn, const params_t *params) {
@@ -464,6 +485,9 @@ int init_json(const params_t *params) {
   fjson_write(fjson, "    \"peaks_max_gap\": %d,\n",
       params->peaks_max_gap >= 0 ? params->peaks_max_gap : DEFAULT_PEAKS_MAX_GAP);
   fjson_write(fjson, "    \"peaks_split\": %g,\n", params->peaks_split_prom);
+  fjson_write(fjson, "    \"sc\": %s,\n", strbool(params->sc));
+  fjson_write(fjson, "    \"sc_tag\": \"%s\",\n", json_esc(params->sc_tag));
+  fjson_write(fjson, "    \"sc_min_frags\": %d,\n", params->sc_min_frags);
   fjson_write(fjson, "    \"tn5_fwd\": %d,\n", params->tn5_fwd);
   fjson_write(fjson, "    \"tn5_rev\": %d,\n", params->tn5_rev);
   fjson_write(fjson, "    \"fast_mode\": %s,\n", strbool(params->fast));
@@ -883,7 +907,17 @@ int append_json_result(char *fn, results_t *results, const params_t *params) {
     fjson_write(fjson, "            \"read_depth_average\": %f\n", s->avg_cov);
     fjson_write(fjson, "          }");
   }
-  fjson_write(fjson, "%s]\n", seq_first ? " " : "\n        ");
+  fjson_write(fjson, "%s],\n", seq_first ? " " : "\n        ");
+  if (params->sc) {
+    fjson_write(fjson, "        \"barcodes\": {\n");
+    fjson_write(fjson, "          \"file\": \"%s\",\n", json_esc(results->sc_fn != NULL ? results->sc_fn : ""));
+    fjson_write(fjson, "          \"seen\": %"PRId64",\n", results->sc_seen);
+    fjson_write(fjson, "          \"written\": %"PRId64",\n", results->sc_written);
+    fjson_write(fjson, "          \"reads_without_tag\": %"PRId64"\n", results->sc_untagged);
+    fjson_write(fjson, "        }\n");
+  } else {
+    fjson_write(fjson, "        \"barcodes\": null\n");
+  }
   fjson_write(fjson, "      }\n");
   fjson_write(fjson, "    }");
   return 0;
@@ -1169,6 +1203,20 @@ int print_results(char *fn, results_t *results, const params_t *params) {
   fprintf(fout, "%s", "\u2514\u2500\u2500");
   fprintf(fout, " Supplementary alignments:   %'14"PRId64" (%'.1f%%)\n", sup_total, sup_pct);
   fputc('\n', fout);
+
+  if (params->sc) {
+    print_in_sbox("Per-barcode stats", 60, fout);
+    fputc('\n', fout);
+    printWS(WS, fout);
+    fprintf(fout, "Barcodes seen:                  %'14"PRId64"\n", results->sc_seen);
+    printWS(WS, fout);
+    fprintf(fout, "%s", "\u2514\u2500\u2500");
+    fprintf(fout, " %-28s%'14"PRId64"\n", "Written (--sc-min-frags):", results->sc_written);
+    printWS(WS, fout);
+    fprintf(fout, "Reads without %.2s tag:           %'14"PRId64" (%'.1f%%)\n", params->sc_tag,
+        results->sc_untagged, calc_pct(results->sc_untagged, results->r_seen));
+    fputc('\n', fout);
+  }
 
   print_in_sbox("Nuclear read stats after filtering", 60, fout);
   fputc('\n', fout);

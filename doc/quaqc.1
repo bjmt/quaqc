@@ -585,6 +585,46 @@ As per the \f[CR]\-\-keep\-ext\f[R] option, change the default qscore
 bedGraph filename extension.
 The file is always Gzipped.
 .TP
+\f[B]\-\-sc\f[R]
+Write a per\-barcode QC table for single\-cell data, grouping reads by
+the cell barcode tag (see \f[CR]\-\-sc\-tag\f[R]).
+This is a Gzipped TSV with one row per barcode, sorted by fragment
+count, with the columns \f[CR]barcode\f[R], \f[CR]reads\f[R],
+\f[CR]passing_filters\f[R], \f[CR]fragments\f[R] (passing nuclear
+fragments), \f[CR]duplicates\f[R], \f[CR]mito_fraction\f[R],
+\f[CR]plastid_fraction\f[R], \f[CR]blacklist_fraction\f[R] (reads
+outside \f[CR]\-\-target\-list\f[R] or inside \f[CR]\-\-blacklist\f[R]),
+\f[CR]frip\f[R] (requires \f[CR]\-\-peaks\f[R]),
+\f[CR]tss_enrichment\f[R] (requires \f[CR]\-\-tss\f[R]) and
+\f[CR]nucleosome_ratio\f[R] (mono\-nucleosomal over nucleosome\-free
+fragments).
+Unavailable values are written as NA.
+The per\-cell TSS enrichment is calculated as in Signac: Tn5 insertions
+within 50 bp of a TSS over those in the outermost 100 bp of the
+\f[CR]\-\-tss\-size\f[R] window, per base.
+This differs from the TSS enrichment in the report, so the two are not
+directly comparable.
+Reads without the tag are left out of the table but not the report.
+Combine with \f[CR]\-\-rg\-tag\f[R] and \f[CR]\-r/\-R\f[R] to only
+consider certain barcodes.
+.TP
+\f[B]\-\-sc\-tag\f[R]=\f[I]STR\f[R]
+The tag holding the cell barcode.
+The default is CB.
+.TP
+\f[B]\-\-sc\-min\-frags\f[R]=\f[I]INT\f[R]
+Only write barcodes with at least this many passing nuclear fragments.
+The default is 1.
+.TP
+\f[B]\-\-sc\-dir\f[R]=\f[I]DIR\f[R]
+As per the \f[CR]\-\-keep\-dir\f[R] option, change the default output
+directory for the barcode tables.
+.TP
+\f[B]\-\-sc\-ext\f[R]=\f[I]STR\f[R]
+As per the \f[CR]\-\-keep\-ext\f[R] option, change the default barcode
+table filename extension.
+The default is .barcodes.tsv.gz.
+.TP
 \f[B]\-\-tn5\-fwd\f[R]=\f[I]INT\f[R]
 Set the forward\-strand Tn5 offset (default: 4 bp).
 This value is added to the 5\-prime coordinate when

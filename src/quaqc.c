@@ -152,7 +152,12 @@ enum opts_enum {
   PEAKS_DIR,
   PEAKS_EXT,
   PEAKS_QSCORE,
-  QSCORE_EXT
+  QSCORE_EXT,
+  SC,
+  SC_TAG,
+  SC_MIN_FRAGS,
+  SC_DIR,
+  SC_EXT
 };
 
 static const char *opts_short = "m:p:n:t:b:2q:o:Sk:K:j:BfhcvJ:0P:T:NDO:AdLi:r:R:VeQ:";
@@ -224,6 +229,11 @@ static struct option opts_long[] = {
   { "peaks-ext",     required_argument, 0, PEAKS_EXT     },
   { "peaks-qscore",  no_argument,       0, PEAKS_QSCORE  },
   { "qscore-ext",    required_argument, 0, QSCORE_EXT    },
+  { "sc",            no_argument,       0, SC            },
+  { "sc-tag",        required_argument, 0, SC_TAG        },
+  { "sc-min-frags",  required_argument, 0, SC_MIN_FRAGS  },
+  { "sc-dir",        required_argument, 0, SC_DIR        },
+  { "sc-ext",        required_argument, 0, SC_EXT        },
   { "tn5-fwd",       required_argument, 0, TN5_FWD       },
   { "tn5-rev",       required_argument, 0, TN5_REV       },
   { "omit-gc",       no_argument,       0, OMIT_GC       },
@@ -347,6 +357,13 @@ static void help(void) {
     "     --peaks-ext      STR   Filename extension for narrowPeak. [%s]\n"
     "     --qscore-ext     STR   Filename extension for qscore track. [%s]\n"
     "\n"
+    "Single-cell options:\n"
+    "     --sc                   Write a per-barcode QC table.\n"
+    "     --sc-tag         STR   Tag holding the cell barcode. [%s]\n"
+    "     --sc-min-frags   INT   Min passing nuclear fragments to write a barcode. [%d]\n"
+    "     --sc-dir         DIR   Directory to output barcode tables if not that of input.\n"
+    "     --sc-ext         STR   Filename extension for barcode tables. [%s]\n"
+    "\n"
     "Modify the adjustments for the various --***-tn5 options:\n"
     "     --tn5-fwd        INT   Change the global Tn5 shift for forward reads. [%d]\n"
     "     --tn5-rev        INT   Change the global Tn5 shift for reverse reads. [%d]\n"
@@ -370,6 +387,7 @@ static void help(void) {
     , DEFAULT_PEAKS_EXTSIZE, DEFAULT_PEAKS_LLOCAL
     , DEFAULT_PEAKS_QVAL, DEFAULT_PEAKS_MAX_GAP
     , DEFAULT_PEAKS_EXT, DEFAULT_QSCORE_EXT
+    , DEFAULT_SC_TAG, DEFAULT_SC_MIN_FRAGS, DEFAULT_SC_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT
     , DEFAULT_THREADS
   );
@@ -573,6 +591,8 @@ static params_t *init_params(int argc, char **argv) {
   params->tss_qlen  = DEFAULT_TSS_QLEN;
   params->bg_qlen   = DEFAULT_BG_QLEN;
   params->rg_tag    = DEFAULT_RG_TAG;
+  params->sc_tag    = DEFAULT_SC_TAG;
+  params->sc_min_frags = DEFAULT_SC_MIN_FRAGS;
   params->tn5_fwd   = TN5_FORWARD_SHIFT;
   params->tn5_rev   = TN5_REVERSE_SHIFT;
   params->peaks_max_gap = -1;  // -1 = DEFAULT_PEAKS_MAX_GAP.
@@ -588,12 +608,17 @@ static void destroy_params(params_t *params) {
   free(params->argv);
   bed_destroy(params->peaks);
   bed_destroy(params->tss);
+  bed_destroy(params->sc_tss);
   bed_destroy(params->blist);
   bed_destroy(params->tlist);
   str_hash_destroy(params->mito);           // v
   str_hash_destroy(params->pltd);           // -> Keys owned by argv
   str_hash_destroy(params->tseqs);          // ^
-  str_hash_free_and_destroy(params->trg);   // --> Owns the memory
+  if (params->trg_owned) {
+    str_hash_free_and_destroy(params->trg);
+  } else {
+    str_hash_destroy(params->trg);
+  }
   free(params);
 }
 
@@ -694,6 +719,7 @@ static results_t *init_results(const params_t *params) {
 
 static void reset_results(results_t *results, const params_t *params) {
   free_seq_names(results);
+  free(results->sc_fn);
   stats_t *tmp;
   while (results->seqs != NULL) {
     tmp = results->seqs;
@@ -712,6 +738,7 @@ static void reset_results(results_t *results, const params_t *params) {
 static void destroy_results(results_t *results) {
   if (results == NULL) return;
   free_seq_names(results);
+  free(results->sc_fn);
   stats_t *tmp;
   while (results->seqs != NULL) {
     tmp = results->seqs;
@@ -873,6 +900,7 @@ static int quaqc_main(int argc, char *argv[]) {
         if (params->tss == NULL) {
           quit("Failed to read --tss.");
         }
+        params->tss_fn = optarg;
         params->tss_n = bed_n(params->tss);
         break;
       case TARGET_NAMES:
@@ -928,6 +956,7 @@ static int quaqc_main(int argc, char *argv[]) {
           quit("Target read groups have already been set (--rg-list).");
         }
         params->trg = read_file_and_hash(optarg, &trg_n, &d);
+        params->trg_owned = true;
         if (trg_n == 0) {
           quit("Failed to parse any read groups (--rg-list).");
         } else if (trg_n == -1) {
@@ -1239,6 +1268,42 @@ static int quaqc_main(int argc, char *argv[]) {
           quit("--bed-tn5 has already been set.");
         }
         params->bed_tn5 = true;
+        break;
+      case SC:
+        if (params->sc) {
+          quit("--sc has already been set.");
+        }
+        params->sc = true;
+        break;
+      case SC_TAG:
+        if (strlen(optarg) != 2) {
+          quit("--sc-tag must be a two-character SAM tag.");
+        }
+        params->sc_tag = optarg;
+        break;
+      case SC_MIN_FRAGS:
+        params->sc_min_frags = parse_num(optarg);
+        if (params->sc_min_frags < 0) {
+          quit("--sc-min-frags must be zero or a positive integer.");
+        }
+        break;
+      case SC_DIR:
+        if (params->sc_dir != NULL) {
+          quit("--sc-dir has already been set.");
+        }
+        params->sc_dir = optarg;
+        if (!check_dir(params->sc_dir)) {
+          quit("Incorrect directory provided to --sc-dir.");
+        }
+        break;
+      case SC_EXT:
+        if (params->sc_ext != NULL) {
+          quit("--sc-ext has already been set.");
+        }
+        params->sc_ext = optarg;
+        if (strlen(params->sc_ext) < 1) {
+          quit("--sc-ext cannot be an empty string.");
+        }
         break;
       case BED_DIR:
         if (params->bed_dir != NULL) {
@@ -1585,6 +1650,7 @@ static int quaqc_main(int argc, char *argv[]) {
       quit("--peaks must be set when using --chip.");
     }
     params->tss = bed_read(peak_bed, NULL);
+    params->tss_fn = peak_bed;
     if (params->tss == NULL) {
       quit("Failed to read --peaks.");
     }
@@ -1604,6 +1670,11 @@ static int quaqc_main(int argc, char *argv[]) {
   }
 
   if (params->omit_depth) params->depth_max = 0;
+
+  if (params->sc && params->tss_fn != NULL) {
+    params->sc_tss = bed_read(params->tss_fn, NULL);
+    if (params->sc_tss == NULL) quit("Failed to read '%s'.", params->tss_fn);
+  }
 
   if (params->tss != NULL) {
     int up = params->tss_size / 2, down = params->tss_size;
@@ -1632,6 +1703,7 @@ static int quaqc_main(int argc, char *argv[]) {
   if (params->out_ext == NULL) params->out_ext = DEFAULT_OUT_EXT;
   if (params->bg_ext == NULL) params->bg_ext = DEFAULT_BG_EXT;
   if (params->bed_ext == NULL) params->bed_ext = DEFAULT_BED_EXT;
+  if (params->sc_ext == NULL) params->sc_ext = DEFAULT_SC_EXT;
   if (params->peaks_ext == NULL) params->peaks_ext = DEFAULT_PEAKS_EXT;
   if (params->qscore_ext == NULL) params->qscore_ext = DEFAULT_QSCORE_EXT;
   if (params->peaks_extsize == 0) params->peaks_extsize = DEFAULT_PEAKS_EXTSIZE;

@@ -1262,6 +1262,39 @@ test_sequences_json() {
     "[('chr1', 'nuclear', 2, 2), ('chr2', 'nuclear', 1, 1)]"
 }
 
+# --- Per-barcode table (--sc), and -r no longer crashing on exit ---
+
+_cb() { awk -v t="$1" '{print $0 "\tCB:Z:" t}'; }
+
+test_sc_table() {
+  local d="$1"
+  {
+    chr_header chr1 5000 chrM 1000
+    pe_pair a1 chr1  101 50  201 50 42 | _cb A-1
+    pe_pair a2 chr1 1101 50 1201 50 42 | _cb A-1
+    pe_pair a3 chrM  101 50  201 50 42 | _cb A-1
+    pe_pair b1 chr1 2101 50 2201 50 42 | _cb B-1
+    pe_pair u1 chr1 3101 50 3201 50 42
+  } | make_bam "$d/sc.bam"
+  "$QUAQC" -0 --sc --sc-dir "$d" --json "$d/out.json" "$d/sc.bam" >/dev/null || return 1
+  assert_eq "table" "$(gzip -dc "$d/sc.barcodes.tsv.gz" | tail -n +2 | cut -f1-11 | tr '\t\n' ' ;')" \
+    "A-1 6 6 2 0 0.333333 0 NA NA NA NA;B-1 2 2 1 0 0 0 NA NA NA NA;" || return 1
+  local bc="d['quaqc_reports'][0]['report']['barcodes']"
+  assert_eq "summary" "$(jq_get "$d/out.json" "(${bc}['seen'], ${bc}['written'], ${bc}['reads_without_tag'])")" "(2, 2, 2)" || return 1
+  "$QUAQC" -0 --sc --sc-min-frags 2 --sc-dir "$d" "$d/sc.bam" >/dev/null || return 1
+  assert_eq "min frags" "$(gzip -dc "$d/sc.barcodes.tsv.gz" | tail -n +2 | cut -f1)" "A-1"
+}
+
+test_rg_names_exit() {
+  local d="$1"
+  {
+    chr_header chr1 5000
+    pe_pair a1 chr1 101 50 201 50 42 | _cb A-1
+  } | make_bam "$d/rg.bam"
+  "$QUAQC" -0 --rg-tag CB -r A-1 "$d/rg.bam" >/dev/null 2>&1
+  assert_eq "exit status" "$?" "0"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1397,6 +1430,8 @@ for t in \
   library_complexity_known \
   fragment_size_classes \
   sequences_json \
+  sc_table \
+  rg_names_exit \
 ; do
   run_test "$t"
 done

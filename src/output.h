@@ -38,6 +38,7 @@ int append_json_result(char *fn, results_t *results, const params_t *params);
 BGZF *init_bedGraph_f(const char *fn, const params_t *params);
 
 BGZF *init_bed_f(const char *fn, const params_t *params);
+BGZF *init_sc_f(const char *fn, const params_t *params, char **path);
 
 BGZF *init_peaks_f(const char *fn, const params_t *params);
 

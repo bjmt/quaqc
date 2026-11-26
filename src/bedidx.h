@@ -56,6 +56,8 @@ int bed_chr_overlap_within(const void *p, hts_pos_t beg, hts_pos_t end);
 int bed_chr_overlap(const void *p, hts_pos_t beg, hts_pos_t end);
 int64_t bed_chr_overlap_ret_idx(const void *p, hts_pos_t beg, hts_pos_t end);
 int bed_chr_overlap_offset(const void *p, const hts_pos_t beg, const hts_pos_t end);
+int bed_chr_n(const void *p);
+void bed_chr_range(const void *p, const int i, hts_pos_t *beg, hts_pos_t *end);
 hts_pos_t bed_total(void *reg_hash, const char *chr, const hts_pos_t size);
 int bed_n_in_chr(void *_h, const char *chr);
 int bed_n(void *_h);

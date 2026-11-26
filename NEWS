@@ -48,6 +48,12 @@ CHANGES IN DEVELOPMENT VERSION
   system-wide shared libdeflate instead (see INSTALL); builds against a
   system-wide HTSlib (hts_dyn=1, as for Bioconda) are unaffected.
 
+* Added --sc for single-cell data, which writes a per-barcode QC table
+  (reads, fragments, duplicates, organelle and blacklist fractions, FRiP, TSS
+  enrichment and nucleosome ratio) grouped by the CB tag (see --sc-tag).
+
+* Fixed a crash on exit when read groups were given with -r/--rg-names.
+
 * Added ENCODE library complexity metrics (NRF, PBC1, PBC2), computed from
   fragment positions rather than duplicate flags.
 

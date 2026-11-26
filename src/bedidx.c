@@ -284,6 +284,15 @@ int64_t bed_chr_overlap_ret_idx(const void *p, hts_pos_t beg, hts_pos_t end) {
     return p == NULL ? -1 : bed_overlap_ret_idx_core((const bed_reglist_t *) p, beg, end);
 }
 
+int bed_chr_n(const void *p) {
+    return p == NULL ? 0 : ((const bed_reglist_t *) p)->n;
+}
+
+void bed_chr_range(const void *p, const int i, hts_pos_t *beg, hts_pos_t *end) {
+    *beg = ((const bed_reglist_t *) p)->a[i].beg;
+    *end = ((const bed_reglist_t *) p)->a[i].end;
+}
+
 int bed_overlap_within(const void *_h, const char *chr, hts_pos_t beg, hts_pos_t end)
 {
     return bed_chr_overlap_within(bed_chr(_h, chr), beg, end);
