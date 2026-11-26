@@ -25,11 +25,18 @@
 #include "htslib/sam.h"
 #include "quaqc.h"
 
+// Insertion sites recorded during Pass A, one per passing nuclear read.
+typedef struct peak_cuts_t peak_cuts_t;
+peak_cuts_t *peak_cuts_init(const bam_hdr_t *hdr);
+void peak_cuts_add(peak_cuts_t *pc, const int tid, const hts_pos_t cut);
+void peak_cuts_destroy(peak_cuts_t *pc);
+
 // MACS3-style, no-control peak calling for one sample (Pass B + emission).
 //
 // Called from quaqc_run() after the main QC pass (Pass A), with the BAM still
 // open + indexed and the per-sequence stats list / nuclear aggregates already
-// finalized in results. Re-scans the nuclear chromosomes one at a time, builds a
+// finalized in results. Takes each nuclear chromosome's insertion sites from
+// pc (or, when pc is NULL or lacks one, re-reads it from the BAM), builds a
 // Tn5-insertion pileup, computes Poisson p-values against a local lambda,
 // applies a genome-wide Benjamini-Hochberg q-value, and writes
 // <sample>.narrowPeak.gz (and, if params->peaks_qscore, a -log10(q) bedGraph).
@@ -39,6 +46,6 @@
 // ->frip, ->peaks_n and ->peak_total are filled and results->peaks_auto is set.
 // quant population is intentionally left to the caller (see quaqc_run()).
 void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
-    const params_t *params, bool auto_frip);
+    const params_t *params, bool auto_frip, peak_cuts_t *pc);
 
 #endif

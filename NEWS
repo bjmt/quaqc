@@ -8,6 +8,13 @@ CHANGES IN DEVELOPMENT VERSION
   1.0 seconds with -j 4 instead of 3.2 seconds, and runs writing every output
   type drop from about 29 to 12 seconds. Results are unchanged.
 
+* Much faster --call-peaks: about 61 to 6 seconds for a 25 M read sample with
+  -j 8, with identical output. Peak emission no longer scans every segment of
+  the chromosome for each peak, the pileup sweep no longer sorts event arrays,
+  and Poisson scores are cached. The BAM is also no longer read a second
+  time: the QC pass keeps one insertion site per passing nuclear read (4 bytes
+  each) instead. --low-mem restores the second read.
+
 * Fixed CIGAR handling in the read depth and GC content calculations. Depth
   advanced its reference offset on soft clips and insertions, shifting those
   reads' coverage to the right (partly past the read end, where it could go

@@ -490,9 +490,10 @@ reported by quaqc (the summed nuclear chromosome sizes, accounting for
 excluded); it can be overridden with \f[CR]\-\-peaks\-gsize\f[R]
 (e.g.\ to a mappable genome size matching
 \f[CR]macs3 callpeak \-g\f[R]).
-Note that the BAM is read a second time when this option is set (the QC
-pass itself is unaffected), though memory use stays low since only one
-chromosome is held at a time.
+The QC pass records one insertion site per passing nuclear read (4 bytes
+each) for peak calling, so the BAM is only read once; with
+\f[CR]\-\-low\-mem\f[R] the BAM is instead read a second time, one
+chromosome at a time.
 When \f[CR]\-\-peaks\f[R] is \f[I]not\f[R] provided, the called peaks
 also become the peak set used for the fraction of reads in peaks (FRIP)
 in the report and JSON.

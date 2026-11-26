@@ -20,9 +20,10 @@
 // MACS3-style no-control peak calling (Pass B). See peaks.h for the contract
 // and quaqc-is-a-c-based-linked-river.md for the algorithm/architecture notes.
 //
-// Pass A (the QC stream in bam.c) is unchanged. Here we re-iterate the nuclear
-// chromosomes one at a time using the same BAM index/iterator, build a
-// Tn5-insertion pileup with a fixed extension window, estimate a local Poisson
+// Pass A (the QC stream in bam.c) records each passing nuclear read's insertion
+// site; with --low-mem we instead re-read the nuclear chromosomes one at a
+// time. Here we build a Tn5-insertion pileup with a fixed extension window,
+// estimate a local Poisson
 // lambda from a large (llocal) window, score every breakpoint segment, keep
 // only the sparse segments above the p-value floor implied by the q cutoff
 // (qscore <= pscore, so anything callable at q<=qval already has
@@ -288,6 +289,48 @@ static inline hts_pos_t ev_lloc_beg(const hts_pos_t c, const hts_pos_t hL) {
 }
 static inline hts_pos_t ev_lloc_end(const hts_pos_t c, const hts_pos_t hL, const hts_pos_t seqlen) {
   return c + hL > seqlen ? seqlen : c + hL;
+}
+
+// --- insertion sites from Pass A -------------------------------------------------
+
+// Stored as 32-bit positions; longer chromosomes are not stored (n_targets
+// entries with cuts == NULL and stored == false) and get re-read instead.
+struct peak_cuts_t {
+  int n_targets;
+  uint32_t **cuts;
+  int64_t *n, *m;
+  bool *stored;
+};
+
+peak_cuts_t *peak_cuts_init(const bam_hdr_t *hdr) {
+  peak_cuts_t *pc = alloc(sizeof(peak_cuts_t));
+  pc->n_targets = hdr->n_targets;
+  pc->cuts   = alloc(sizeof(uint32_t *) * hdr->n_targets);
+  pc->n      = alloc(sizeof(int64_t) * hdr->n_targets);
+  pc->m      = alloc(sizeof(int64_t) * hdr->n_targets);
+  pc->stored = alloc(sizeof(bool) * hdr->n_targets);
+  for (int i = 0; i < hdr->n_targets; i++) {
+    pc->stored[i] = (uint64_t) hdr->target_len[i] <= UINT32_MAX;
+  }
+  return pc;
+}
+
+void peak_cuts_add(peak_cuts_t *pc, const int tid, const hts_pos_t cut) {
+  if (!pc->stored[tid]) return;
+  ARR_PUSH(pc->cuts[tid], pc->n[tid], pc->m[tid], (uint32_t) cut);
+}
+
+static void peak_cuts_free_tid(peak_cuts_t *pc, const int tid) {
+  free(pc->cuts[tid]);
+  pc->cuts[tid] = NULL;
+  pc->n[tid] = pc->m[tid] = 0;
+}
+
+void peak_cuts_destroy(peak_cuts_t *pc) {
+  if (pc == NULL) return;
+  for (int i = 0; i < pc->n_targets; i++) free(pc->cuts[i]);
+  free(pc->cuts); free(pc->n); free(pc->m); free(pc->stored);
+  free(pc);
 }
 
 // Append one chromosome's insertion sites by re-reading it from the BAM.
@@ -633,7 +676,7 @@ static void emit_peak(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
 // --- driver ----------------------------------------------------------------------
 
 void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
-    const params_t *params, bool auto_frip) {
+    const params_t *params, bool auto_frip, peak_cuts_t *pc) {
 
   if (results->nucl == NULL || results->nuc_act <= 0) {
     warn("Peak calling skipped for '%s': no usable nuclear sequence.", bam->fn);
@@ -684,7 +727,18 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
     if (st->type != SEQ_NUCL || st->actual <= 0) continue;
     const hts_pos_t seqlen = (hts_pos_t) hdr->target_len[tid];
     int64_t n_cuts = 0;
-    collect_cuts_reread(bam, hdr, tid, seqlen, params, &cuts, &n_cuts, &m_cuts);
+    if (pc != NULL && pc->stored[tid]) {
+      n_cuts = pc->n[tid];
+      if (n_cuts > m_cuts) {
+        free(cuts);
+        m_cuts = n_cuts;
+        cuts = alloc((size_t) m_cuts * sizeof(hts_pos_t));
+      }
+      for (int64_t k = 0; k < n_cuts; k++) cuts[k] = (hts_pos_t) pc->cuts[tid][k];
+      peak_cuts_free_tid(pc, tid);
+    } else {
+      collect_cuts_reread(bam, hdr, tid, seqlen, params, &cuts, &n_cuts, &m_cuts);
+    }
     if (n_cuts > m_tmp) {
       free(tmp);
       m_tmp = m_cuts;

@@ -418,9 +418,10 @@ accomplished using `samtools` in the following manner during alignment:
     reported by quaqc (the summed nuclear chromosome sizes, accounting for
     `--target-list`/`--blacklist`, with organelles excluded); it can be
     overridden with `--peaks-gsize` (e.g. to a mappable genome size matching
-    `macs3 callpeak -g`). Note that the BAM is read a second time when this
-    option is set (the QC pass itself is unaffected), though memory use stays
-    low since only one chromosome is held at a time. When `--peaks` is *not*
+    `macs3 callpeak -g`). The QC pass records one insertion site per passing
+    nuclear read (4 bytes each) for peak calling, so the BAM is only read once;
+    with `--low-mem` the BAM is instead read a second time, one chromosome at a
+    time. When `--peaks` is *not*
     provided, the called peaks also become the peak set used for the fraction of
     reads in peaks (FRIP) in the report and JSON. When `--peaks` *is* provided it
     takes precedence for FRIP and `--quant`, but peaks are still called and

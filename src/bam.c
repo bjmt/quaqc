@@ -631,6 +631,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
   depths = init_depths();
   BGZF *bedGraph_f = NULL;
   BGZF *bed_f = NULL;
+  peak_cuts_t *peak_cuts = NULL;
 
   if (params->bedGraph) {
     bedGraph = init_bedGraph(params);
@@ -697,6 +698,9 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
 
   init_stats_list(results, hdr, params);
 
+  // Record insertion sites for --call-peaks so it need not re-read the BAM.
+  if (params->call_peaks && !params->low_mem) peak_cuts = peak_cuts_init(hdr);
+
   const hts_pos_t tn5_fwd = params->tn5_shift ? params->tn5_fwd : 0;
   const hts_pos_t tn5_rev = params->tn5_shift ? params->tn5_rev : 0;
   const hts_pos_t bg_tn5_fwd = params->bg_tn5 ? params->tn5_fwd : 0;
@@ -758,6 +762,8 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
       const void *blist_c = bed_chr(params->blist, hdr->target_name[i]);
       const void *peaks_c = bed_chr(params->peaks, hdr->target_name[i]);
       const void *tss_c   = bed_chr(params->tss,   hdr->target_name[i]);
+      // Matches the chromosomes quaqc_call_peaks() scores.
+      const bool keep_cuts = peak_cuts != NULL && stats->type == SEQ_NUCL && stats->actual > 0;
       while ((itr_ret = sam_itr_next(bam, itr, aln)) >= 0) {
         if (unlikely((aln->core.flag & BAM_FUNMAP) != 0)) continue;
         proc_n++; stats->reads_n++; results->r_seen++;
@@ -808,6 +814,9 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
             // Read stats for nuclear sequences only (nucl_shared)
 
             if (stats->type == SEQ_NUCL) {
+              if (keep_cuts) {
+                peak_cuts_add(peak_cuts, i, quaqc_insertion_site(aln, qend, hdr->target_len[i], params));
+              }
               if (params->tss != NULL) {
                 if (params->tss_qlen == 0) {
                   tss_qbeg = aln->core.pos + tn5_fwd;
@@ -1003,7 +1012,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
   // Pass B: MACS3-style no-control peak calling. Totals (nucl->filt_n,
   // nuc_act) are now final; hdr and the BAM index are still open.
   if (params->call_peaks) {
-    quaqc_call_peaks(bam, hdr, results, params, params->peaks == NULL);
+    quaqc_call_peaks(bam, hdr, results, params, params->peaks == NULL, peak_cuts);
   }
 
   if (params->v) {
@@ -1032,6 +1041,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
 run_quaqc_end:
 
   if (itr != NULL) sam_itr_destroy(itr);
+  peak_cuts_destroy(peak_cuts);
   if (depths != NULL) destroy_depths(depths);
   if (hdr != NULL) sam_hdr_destroy(hdr);
   if (aln != NULL) bam_destroy1(aln);
