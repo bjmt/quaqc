@@ -102,7 +102,7 @@ libhts/libhts.a:
 libhts: libhts/libhts.a
 
 clean/libz:
-	$(MAKE) -C $(ZDIR) clean
+	-$(MAKE) -C $(ZDIR) clean
 
 clean/libhts:
 	$(MAKE) -C $(HTSDIR) clean
