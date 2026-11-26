@@ -303,7 +303,8 @@ accomplished using `samtools` in the following manner during alignment:
     additional data such as the full alignment size, fragment size, GC content,
     mapq, and read depth histograms, as well as the TSS pileup. To save to
     standard output, provide `-J-`. To compress the output JSON, add the ".gz"
-    extension to the supplied filename.
+    extension to the supplied filename. Its layout is described in
+    `doc/json.md` within the quaqc repository.
 
 **-S**, **\--keep**
 :   Save the nuclear reads passing all filters in a new BAM. This will

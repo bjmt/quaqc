@@ -54,6 +54,9 @@ CHANGES IN DEVELOPMENT VERSION
   sample). In the JSON, "depth" is then an object with only genome_cov set
   (and its other fields null), rather than null altogether.
 
+* The layout of the JSON output (-J/--json) is now documented in
+  doc/json.md.
+
 * Editing a header file now rebuilds every object that includes it (the
   Makefile previously only tracked the .c files, which could silently leave
   stale objects behind).

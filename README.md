@@ -70,6 +70,8 @@ JSON alongside the text report:
 quaqc --json Sample.quaqc.json Sample.bam
 ```
 
+The layout of the JSON is described in [doc/json.md](doc/json.md).
+
 ## Help
 
 Please open an [issue](https://github.com/bjmt/quaqc/issues) on GitHub.
