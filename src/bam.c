@@ -671,7 +671,6 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
       }
       while ((itr_ret = sam_itr_next(bam, itr, aln)) >= 0) {
         if (unlikely((aln->core.flag & BAM_FUNMAP) != 0)) continue;
-        check_rg(aln, params);
         proc_n++; stats->reads_n++; results->r_seen++;
 
         if (proc_n % 10000000 == 0) {
