@@ -64,12 +64,14 @@ static inline hts_pos_t actual_size(const char *seq, const hts_pos_t size, const
   }
 }
 
-static inline bool whitelisted(const void *tlist, const char *seq, const bam1_t *aln, const hts_pos_t qend) {
-  return tlist == NULL || bed_overlap_within(tlist, seq, aln->core.pos, qend);
+// tlist_c and blist_c are per-chromosome handles from bed_chr(), which are
+// NULL only when -t/-b were not given.
+static inline bool whitelisted(const void *tlist_c, const bam1_t *aln, const hts_pos_t qend) {
+  return tlist_c == NULL || bed_chr_overlap_within(tlist_c, aln->core.pos, qend);
 }
 
-static inline bool blacklisted(const void *blist, const char *seq, const bam1_t *aln, const hts_pos_t qend) {
-  return blist != NULL && bed_overlap(blist, seq, aln->core.pos, qend);
+static inline bool blacklisted(const void *blist_c, const bam1_t *aln, const hts_pos_t qend) {
+  return blist_c != NULL && bed_chr_overlap(blist_c, aln->core.pos, qend);
 }
 
 // aln utilities ----------------------------------------------------------------------
@@ -106,8 +108,8 @@ static inline bool use_rg(const bam1_t *aln, const params_t *params) {
   return params->trg == NULL || check_rg(aln, params);
 }
 
-static inline bool read_is_visible(const bam1_t *aln, const char *seq, const hts_pos_t qend, const params_t *params) {
-  return whitelisted(params->tlist, seq, aln, qend) && !blacklisted(params->blist, seq, aln, qend) && use_rg(aln, params);
+static inline bool read_is_visible(const bam1_t *aln, const void *tlist_c, const void *blist_c, const hts_pos_t qend, const params_t *params) {
+  return whitelisted(tlist_c, aln, qend) && !blacklisted(blist_c, aln, qend) && use_rg(aln, params);
 }
 
 static inline bool passes_filters(const bam1_t *aln, const hts_pos_t qlen, const params_t *params) {
@@ -596,7 +598,8 @@ bool quaqc_read_passes(const bam1_t *aln, const char *seq, const params_t *param
   const hts_pos_t qlen = bases_covered(aln);
   if (qend_out != NULL) *qend_out = qend;
   if (qlen_out != NULL) *qlen_out = qlen;
-  return read_is_visible(aln, seq, qend, params) && passes_filters(aln, qlen, params);
+  return read_is_visible(aln, bed_chr(params->tlist, seq), bed_chr(params->blist, seq), qend, params) &&
+    passes_filters(aln, qlen, params);
 }
 
 hts_pos_t quaqc_insertion_site(const bam1_t *aln, const hts_pos_t qend,
@@ -749,6 +752,12 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
             break;
         }
       }
+      // Resolve each BED's interval list for this chromosome once, rather
+      // than hashing the chromosome name for every lookup of every read.
+      const void *tlist_c = bed_chr(params->tlist, hdr->target_name[i]);
+      const void *blist_c = bed_chr(params->blist, hdr->target_name[i]);
+      const void *peaks_c = bed_chr(params->peaks, hdr->target_name[i]);
+      const void *tss_c   = bed_chr(params->tss,   hdr->target_name[i]);
       while ((itr_ret = sam_itr_next(bam, itr, aln)) >= 0) {
         if (unlikely((aln->core.flag & BAM_FUNMAP) != 0)) continue;
         proc_n++; stats->reads_n++; results->r_seen++;
@@ -764,7 +773,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
 
         // Post-filter stats
 
-        if (likely(read_is_visible(aln, hdr->target_name[i], qend, params))) {
+        if (likely(read_is_visible(aln, tlist_c, blist_c, qend, params))) {
           if (likely(passes_filters(aln, qlen, params))) {
             stats->filt_n++; results->r_filt++;
 
@@ -793,7 +802,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
             }
 
             if (params->peaks != NULL) {
-              stats->rip_n += bed_overlap(params->peaks, hdr->target_name[i], aln->core.pos, qend);
+              stats->rip_n += bed_chr_overlap(peaks_c, aln->core.pos, qend);
             }
 
             // Read stats for nuclear sequences only (nucl_shared)
@@ -823,7 +832,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
                 }
                 tss_qbeg = max(0, tss_qbeg);
                 tss_qend = min(tss_qend, hdr->target_len[i]);
-                tss_offset = bed_overlap_offset(params->tss, hdr->target_name[i], tss_qbeg, tss_qend);
+                tss_offset = bed_chr_overlap_offset(tss_c, tss_qbeg, tss_qend);
                 if (tss_offset != INT_MIN) {
                   add_read_to_tss(results->nucl_shared->tss, params->tss_size, tss_offset, tss_qend - tss_qbeg);
                 }
@@ -905,7 +914,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
                     quant_end = max(0, qend - quant_tn5_rev);
                   }
                 }
-                quant_peak_index = bed_overlap_ret_idx(params->peaks, hdr->target_name[i], quant_beg, quant_end);
+                quant_peak_index = bed_chr_overlap_ret_idx(peaks_c, quant_beg, quant_end);
                 if (quant_peak_index >= 0) {
                   quant->counts[file_index][quant_peak_index]++;
                 }

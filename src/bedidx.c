@@ -279,14 +279,37 @@ static int bed_overlap_within_core(const bed_reglist_t *p, hts_pos_t beg, hts_po
     return 0;
 }
 
+// Per-chromosome handles: resolve a chromosome's interval list once with
+// bed_chr() and query it per read with the bed_chr_* functions, instead of
+// hashing the chromosome name on every lookup. bed_chr() returns NULL only
+// when the BED itself is NULL; a chromosome with no intervals gets an empty
+// list, for which every query reports no overlap.
+
+static const bed_reglist_t bed_empty_reglist = { 0, 0, NULL, NULL, 0, 0 };
+
+const void *bed_chr(const void *_h, const char *chr) {
+    const reghash_t *h = (const reghash_t*)_h;
+    if (!h) return NULL;
+    khint_t k = kh_get(reg, h, chr);
+    if (k == kh_end(h)) return &bed_empty_reglist;
+    return &kh_val(h, k);
+}
+
+int bed_chr_overlap_within(const void *p, hts_pos_t beg, hts_pos_t end) {
+    return p == NULL ? 0 : bed_overlap_within_core((const bed_reglist_t *) p, beg, end);
+}
+
+int bed_chr_overlap(const void *p, hts_pos_t beg, hts_pos_t end) {
+    return p == NULL ? 0 : bed_overlap_core((const bed_reglist_t *) p, beg, end);
+}
+
+int64_t bed_chr_overlap_ret_idx(const void *p, hts_pos_t beg, hts_pos_t end) {
+    return p == NULL ? -1 : bed_overlap_ret_idx_core((const bed_reglist_t *) p, beg, end);
+}
+
 int bed_overlap_within(const void *_h, const char *chr, hts_pos_t beg, hts_pos_t end)
 {
-    const reghash_t *h = (const reghash_t*)_h;
-    khint_t k;
-    if (!h) return 0;
-    k = kh_get(reg, h, chr);
-    if (k == kh_end(h)) return 0;
-    return bed_overlap_within_core(&kh_val(h, k), beg, end);
+    return bed_chr_overlap_within(bed_chr(_h, chr), beg, end);
 }
 
 int bed_n(void *_h) {
@@ -319,45 +342,32 @@ int bed_n_in_chr(void *_h, const char *chr) {
 
 int64_t bed_overlap_ret_idx(const void *_h, const char *chr, hts_pos_t beg, hts_pos_t end)
 {
-    const reghash_t *h = (const reghash_t*)_h;
-    khint_t k;
-    // -1, not 0: index 0 is a real peak, and returning it here used to add
-    // every read on a peak-free chromosome to the first peak's --quant count.
-    if (!h) return -1;
-    k = kh_get(reg, h, chr);
-    if (k == kh_end(h)) return -1;
-    return bed_overlap_ret_idx_core(&kh_val(h, k), beg, end);
+    // -1, not 0: index 0 is a real peak, and returning it for a chromosome
+    // without peaks used to add those reads to the first peak's --quant count.
+    return bed_chr_overlap_ret_idx(bed_chr(_h, chr), beg, end);
 }
 
 int bed_overlap(const void *_h, const char *chr, hts_pos_t beg, hts_pos_t end)
 {
-    const reghash_t *h = (const reghash_t*)_h;
-    khint_t k;
-    if (!h) return 0;
-    k = kh_get(reg, h, chr);
-    if (k == kh_end(h)) return 0;
-    return bed_overlap_core(&kh_val(h, k), beg, end);
+    return bed_chr_overlap(bed_chr(_h, chr), beg, end);
 }
 
 // What about multiple overlapping ranges? Just return offset for first one?
-int bed_overlap_offset(void *_h, const char *seq, const hts_pos_t beg, const hts_pos_t end) {
-    const reghash_t *h = (const reghash_t*)_h;
-    if (!h) return INT_MIN;
-    khint_t k = kh_get(reg, h, seq);
-    if (k == kh_end(h)) return INT_MIN;
-    const bed_reglist_t *p = &kh_val(h, k);
-    if (p->n == 0) return INT_MIN;
+int bed_chr_overlap_offset(const void *_p, const hts_pos_t beg, const hts_pos_t end) {
+    const bed_reglist_t *p = (const bed_reglist_t *) _p;
+    if (p == NULL || p->n == 0) return INT_MIN;
     int min_off = bed_minoff(p, beg);
     for (int i = min_off; i < p->n; ++i) {
         if (p->a[i].beg >= end) return INT_MIN;
         if (p->a[i].end > beg && p->a[i].beg <= end) {
-#if 0
-          fprintf(stderr, "0: pbeg = %'lld\tpend = %'lld\n", p->a[i].beg, p->a[i].end);
-#endif
             return p->a[i].strand == '-' ? p->a[i].end - end : beg - p->a[i].beg;
         }
     }
     return INT_MIN;
+}
+
+int bed_overlap_offset(void *_h, const char *seq, const hts_pos_t beg, const hts_pos_t end) {
+    return bed_chr_overlap_offset(bed_chr(_h, seq), beg, end);
 }
 
 int bed_remove_overlaps(void *reg_hash) {
