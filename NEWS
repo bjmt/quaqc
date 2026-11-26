@@ -1,3 +1,16 @@
+CHANGES IN DEVELOPMENT VERSION
+------------------------------
+
+* Threads requested with --threads beyond the number of samples are no longer
+  ignored; they now form a shared htslib thread pool for BGZF decompression of
+  the input BAMs and compression of all outputs (--keep, --bedGraph, --bed,
+  --call-peaks). A single Arabidopsis ATAC-seq BAM (~7 M reads) now takes about
+  1.0 seconds with -j 4 instead of 3.2 seconds, and runs writing every output
+  type drop from about 29 to 12 seconds. Results are unchanged.
+
+* Removed a redundant read group lookup that scanned every read's aux tags
+  even when --target-rg was not set.
+
 CHANGES IN VERSION 1.7 (2026-09-08)
 -----------------------------------
 

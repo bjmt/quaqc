@@ -131,6 +131,11 @@ typedef struct params_t {
   uint8_t mapq;
   hts_pos_t qlen_min, flen_min, qlen_max, flen_max;
   int threads, depth_max, qhist_max, fhist_max, tss_size, tss_qlen, bg_qlen;
+  // Threads left over once each sample has a worker thread (--threads greater
+  // than the number of samples) go into a shared htslib pool used for BGZF
+  // decompression of the input BAMs and compression of all outputs.
+  int io_threads;
+  htsThreadPool tpool;
   bool use_2nd, use_chi, use_nomate, use_dups, use_all;
   bool lenient, strict, nfr, nbr, use_dovetail;
   bool no_se, no_out, save, bedGraph, bg_tn5, tn5_shift, omit_gc, omit_depth;

@@ -50,6 +50,7 @@
 #include "htslib/sam.h"
 #include "htslib/kstring.h"
 #include "htslib/kseq.h"
+#include "htslib/thread_pool.h"
 #include "bedidx.h"
 #include "quaqc.h"
 #include "bam.h"
@@ -351,7 +352,8 @@ static void help(void) {
     "     --tn5-rev        INT   Change the global Tn5 shift for reverse reads. [%d]\n"
     "\n"
     "Program options:\n"
-    " -j, --threads        INT   Number of worker threads. Max one per sample. [%d]\n"
+    " -j, --threads        INT   Number of threads. Extras beyond one per sample\n"
+    "                            are used for BAM/BGZF (de)compression. [%d]\n"
     " -i, --title          STR   Assign a title to run.\n"
     " -c, --continue             Do not stop when a sample triggers a program error.\n"
     " -v, --verbose              Print progress messages during runtime.\n"
@@ -753,6 +755,13 @@ static void *quaqc_thread_handler(void *tind_ptr) {
       }
       bam->idx = sam_index_load(bam, sample);
       msg("done.\n");
+    }
+
+    if (params->tpool.pool != NULL) {
+      htsThreadPool tp = params->tpool;
+      if (hts_set_thread_pool(bam, &tp) < 0) {
+        warn("Failed to attach thread pool to '%s', reading it single-threaded.", sample);
+      }
     }
 
     if (!bam) {
@@ -1630,7 +1639,15 @@ static int quaqc_main(int argc, char *argv[]) {
     quit("Failed to create JSON file.");
   }
 
-  if (params->threads > sample_count) params->threads = sample_count;
+  if (params->threads > sample_count) {
+    params->io_threads = params->threads - sample_count;
+    params->threads = sample_count;
+    params->tpool.pool = hts_tpool_init(params->io_threads);
+    if (params->tpool.pool == NULL) {
+      warn("Failed to create BGZF thread pool, continuing without it.");
+      params->io_threads = 0;
+    }
+  }
   threads = alloc(sizeof(pthread_t) * params->threads);
 
   check_inputs(argv + optind, sample_count);
@@ -1653,6 +1670,13 @@ static int quaqc_main(int argc, char *argv[]) {
     }
   }
   free(tind);
+
+  // Every file attached to the pool has been closed by now (quaqc_run and the
+  // thread handler close their own), so the pool can safely go away.
+  if (params->tpool.pool != NULL) {
+    hts_tpool_destroy(params->tpool.pool);
+    params->tpool.pool = NULL;
+  }
 
   if (params->quant_f != NULL) write_quant_table(params, quant);
 

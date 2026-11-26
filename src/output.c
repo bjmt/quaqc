@@ -123,6 +123,15 @@ static void get_time(time_t time, char *str) {
   strftime(str, 128, "%F %T %Z", curr_time_struct);
 }
 
+// Shared BGZF thread pool (see params_t.io_threads) ----------------------------
+
+static void attach_pool_bgzf(BGZF *fp, const params_t *params) {
+  if (fp != NULL && params->tpool.pool != NULL &&
+      bgzf_thread_pool(fp, params->tpool.pool, params->tpool.qsize) < 0) {
+    warn("Failed to attach thread pool to output, compressing it single-threaded.");
+  }
+}
+
 // --keep ----------------------------------------------------------------------
 
 samFile *init_filtered_bam(bam_hdr_t *hdr, const char *fn, const params_t *params) {
@@ -137,6 +146,12 @@ samFile *init_filtered_bam(bam_hdr_t *hdr, const char *fn, const params_t *param
     error(params->qerr, "Cannot create BAM file '%s': %s", new_fn, strerror(errno));
     free(new_fn);
     return NULL;
+  }
+  if (params->tpool.pool != NULL) {
+    htsThreadPool tp = params->tpool;
+    if (hts_set_thread_pool(new_bam, &tp) < 0) {
+      warn("Failed to attach thread pool to '%s', compressing it single-threaded.", new_fn);
+    }
   }
   char *CMD = paste_strings(params->argv, params->argc);
   if (sam_hdr_add_pg(hdr, "quaqc", "VN", QUAQC_VERSION, "CL", CMD, NULL) == -1) {
@@ -172,6 +187,7 @@ BGZF *init_bedGraph_f(const char *fn, const params_t *params) {
     return NULL;
   }
   free(bg_fn);
+  attach_pool_bgzf(bg, params);
   return bg;
 }
 
@@ -191,6 +207,7 @@ BGZF *init_bed_f(const char *fn, const params_t *params) {
     return NULL;
   }
   free(bed_fn);
+  attach_pool_bgzf(bed, params);
   return bed;
 }
 
@@ -210,6 +227,7 @@ BGZF *init_peaks_f(const char *fn, const params_t *params) {
     return NULL;
   }
   free(pk_fn);
+  attach_pool_bgzf(pk, params);
   return pk;
 }
 
@@ -227,6 +245,7 @@ BGZF *init_qscore_f(const char *fn, const params_t *params) {
     return NULL;
   }
   free(qs_fn);
+  attach_pool_bgzf(qs, params);
   return qs;
 }
 

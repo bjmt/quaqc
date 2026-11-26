@@ -509,7 +509,11 @@ accomplished using `samtools` in the following manner during alignment:
 :   Set the number of child threads used to process input BAMs. At minimum,
     one child thread is launched (meaning quaqc technically uses two threads,
     though not simultaneously), and at maximum, one child thread per sample
-    is launched (in addition to the main parent thread). All of the data
+    is launched (in addition to the main parent thread). Any threads requested
+    beyond the number of samples are placed in a shared pool used by htslib to
+    decompress the input BAMs and to compress the output files (filtered BAMs,
+    bedGraphs, BED files and peak files), so even a single sample benefits from
+    a higher thread count. All of the data
     structures are duplicated for each new thread, meaning memory usage will
     increase linearly with increasing thread count. When using default settings,
     the `--max-depth` option has the biggest impact on memory growth. Set this
