@@ -104,8 +104,18 @@ static inline bool use_rg(const bam1_t *aln, const params_t *params) {
   return params->trg == NULL || check_rg(aln, params);
 }
 
+static inline bool bc_listed(const char *bc, const params_t *params) {
+  return params->sc_wl == NULL || (bc != NULL && str_hash_exists(params->sc_wl, bc));
+}
+
+static inline bool use_bc(const bam1_t *aln, const params_t *params) {
+  if (params->sc_wl == NULL) return true;
+  uint8_t *p = bam_aux_get(aln, params->sc_tag);
+  return p != NULL && bc_listed(bam_aux2Z(p), params);
+}
+
 static inline bool read_is_visible(const bam1_t *aln, const void *tlist_c, const void *blist_c, const hts_pos_t qend, const params_t *params) {
-  return whitelisted(tlist_c, aln, qend) && !blacklisted(blist_c, aln, qend) && use_rg(aln, params);
+  return whitelisted(tlist_c, aln, qend) && !blacklisted(blist_c, aln, qend) && use_rg(aln, params) && use_bc(aln, params);
 }
 
 // check_dups false ignores the duplicate flag (for library complexity).
@@ -1008,7 +1018,7 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
   const hts_pos_t quant_tn5_fwd = params->quant_tn5 ? params->tn5_fwd : 0;
   const hts_pos_t quant_tn5_rev = params->quant_tn5 ? params->tn5_rev : 0;
   int itr_ret, at, gc, n, nucl_n = 0, pltd_n = 0, mito_n = 0, tss_offset;
-  int64_t proc_n = 0, quant_peak_index;
+  int64_t proc_n = 0, quant_peak_index, wl_tagged = 0, wl_hit = 0;
   hts_pos_t qend, qlen, flen, last_start, last_end, tss_qbeg, tss_qend, bg_qbeg0, bg_qbeg, bg_qend;
   hts_pos_t quant_beg, quant_end, bed_qbeg, bed_qend;
   stats_t *stats;
@@ -1106,11 +1116,16 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
 
         calc_flag_stats(aln, stats);
         const char *bc = NULL;
-        if (params->sc || params->frags || params->frags_out) {
+        if (params->sc || params->frags || params->frags_out || params->sc_wl != NULL) {
           uint8_t *bcp = bam_aux_get(aln, params->sc_tag);
           if (bcp != NULL) bc = bam_aux2Z(bcp);
         }
-        sc_cell_t *cell = sc != NULL ? sc_cell(sc, aln, bc, params) : NULL;
+        const bool listed = bc_listed(bc, params);
+        if (params->sc_wl != NULL && bc != NULL) {
+          wl_tagged++;
+          wl_hit += listed;
+        }
+        sc_cell_t *cell = sc != NULL && listed ? sc_cell(sc, aln, bc, params) : NULL;
 
         // Post-filter stats
 
@@ -1390,10 +1405,16 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
   results->pltd = merge_all_stats_by_type(results->seqs, pltd_n, SEQ_PLTD, params);
   results->mito = merge_all_stats_by_type(results->seqs, mito_n, SEQ_MITO, params);
 
-  if (bedGraph_f != NULL && (params->bg_rpm || params->bg_scale != 1.0)) {
+  if (wl_tagged > 0 && wl_hit == 0) {
+    warn("None of the barcodes in '%s' are in --sc-whitelist (they must match exactly, e.g. including any '-1' suffix).", fn);
+  }
+
+  if (bedGraph_f != NULL && (params->bg_rpm || params->bg_rpm_peaks || params->bg_scale != 1.0)) {
     // Values were written as counts; scale now that the total is known.
-    const int64_t nucl_pass = null_get_filt(results->nucl);
-    const double factor = params->bg_scale * (params->bg_rpm ? 1e6 / (double) (nucl_pass > 0 ? nucl_pass : 1) : 1.0);
+    const int64_t total = params->bg_rpm ? null_get_filt(results->nucl) :
+      results->nucl != NULL ? results->nucl->rip_n : 0;
+    const double factor = params->bg_scale * (params->bg_rpm || params->bg_rpm_peaks ?
+      1e6 / (double) (total > 0 ? total : 1) : 1.0);
     const int closed = bgzf_close(bedGraph_f);
     bedGraph_f = NULL;
     if (closed < 0 || rescale_bedGraph(bedGraph_fn, factor, params) < 0) {

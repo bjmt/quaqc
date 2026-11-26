@@ -413,8 +413,8 @@ of the bedGraph files.
 \f[B]\-\-bedGraph\-ext\f[R]=\f[I]STR\f[R]
 As per the \f[CR]\-\-keep\-ext\f[R] option, change the default bedGraph
 filename extension.
-The bedGraph will always be Gzipped, so not including \[lq].gz\[rq] will
-still lead to a compressed file.
+Extensions not ending in \[lq].gz\[rq] or \[lq].bgz\[rq] give a plain
+text file instead.
 .TP
 \f[B]\-\-bedGraph\-scale\f[R]=\f[I]NUM\f[R]
 Multiply the bedGraph values by NUM.
@@ -424,6 +424,13 @@ Scale the bedGraph values to reads per million passing nuclear reads
 (combined with \f[CR]\-\-bedGraph\-scale\f[R] if both are set).
 The bedGraph is rewritten once at the end of each sample, as the total
 is only known then.
+.TP
+\f[B]\-\-bedGraph\-rpm\-peaks\f[R]
+As per \f[CR]\-\-bedGraph\-rpm\f[R], but scale to reads per million
+passing nuclear reads in \f[CR]\-\-peaks\f[R] (the FRiP numerator),
+which makes tracks comparable between samples with different
+signal\-to\-noise.
+Requires \f[CR]\-\-peaks\f[R].
 .TP
 \f[B]\-\-bed\f[R]
 Output a BGZF\-compressed BED6 file of the alignments passing all
@@ -453,8 +460,8 @@ of the BED files.
 \f[B]\-\-bed\-ext\f[R]=\f[I]STR\f[R]
 As per the \f[CR]\-\-keep\-ext\f[R] option, change the default BED
 filename extension.
-The BED files will always be Gzipped, so not including \[lq].gz\[rq]
-will still lead to a compressed file.
+Extensions not ending in \[lq].gz\[rq] or \[lq].bgz\[rq] give a plain
+text file instead.
 .TP
 \f[B]\-\-frags\-out\f[R]
 Output a fragments file of properly paired reads passing all filters
@@ -475,6 +482,8 @@ for the fragments files.
 \f[B]\-\-frags\-out\-ext\f[R]=\f[I]STR\f[R]
 As per the \f[CR]\-\-keep\-ext\f[R] option, change the default fragments
 file extension (.fragments.tsv.gz).
+Extensions not ending in \[lq].gz\[rq] or \[lq].bgz\[rq] give a plain
+text file instead.
 .TP
 \f[B]\-\-quant\f[R]=\f[I]FILE\f[R]
 Output a TSV file of counts of reads in the provided peaks
@@ -617,12 +626,14 @@ for the narrowPeak (and qscore) files.
 \f[B]\-\-peaks\-ext\f[R]=\f[I]STR\f[R]
 As per the \f[CR]\-\-keep\-ext\f[R] option, change the default
 narrowPeak filename extension.
-The file is always Gzipped.
+Extensions not ending in \[lq].gz\[rq] or \[lq].bgz\[rq] give a plain
+text file instead.
 .TP
 \f[B]\-\-qscore\-ext\f[R]=\f[I]STR\f[R]
 As per the \f[CR]\-\-keep\-ext\f[R] option, change the default qscore
 bedGraph filename extension.
-The file is always Gzipped.
+Extensions not ending in \[lq].gz\[rq] or \[lq].bgz\[rq] give a plain
+text file instead.
 .TP
 \f[B]\-\-frags\f[R]
 Read the inputs as fragments files (e.g.\ \f[CR]fragments.tsv.gz\f[R]
@@ -683,8 +694,7 @@ within 50 bp of a TSS over those in the outermost 100 bp of the
 This differs from the TSS enrichment in the report, so the two are not
 directly comparable.
 Reads without the tag are left out of the table but not the report.
-Combine with \f[CR]\-\-rg\-tag\f[R] and \f[CR]\-r/\-R\f[R] to only
-consider certain barcodes.
+Use \f[CR]\-\-sc\-whitelist\f[R] to only consider certain barcodes.
 .TP
 \f[B]\-\-sc\-tag\f[R]=\f[I]STR\f[R]
 The tag holding the cell barcode.
@@ -702,6 +712,21 @@ directory for the barcode tables.
 As per the \f[CR]\-\-keep\-ext\f[R] option, change the default barcode
 table filename extension.
 The default is .barcodes.tsv.gz.
+Extensions not ending in \[lq].gz\[rq] or \[lq].bgz\[rq] give a plain
+text file instead.
+.TP
+\f[B]\-\-sc\-whitelist\f[R]=\f[I]FILE\f[R]
+Only use reads whose \f[CR]\-\-sc\-tag\f[R] barcode is listed in FILE
+(e.g.\ the barcodes called as cells), one per line; anything after a
+tab, comma or space is ignored, so CSV files with the barcode in the
+first column work too.
+Other reads are left out of the filtered stats, outputs and barcode
+table, as with \f[CR]\-r/\-R\f[R], but still count towards the
+unfiltered stats.
+Barcodes must match exactly, including any \[lq]\-1\[rq] suffix, and a
+warning is given if none of them do.
+Works with BAMs and \f[CR]\-\-frags\f[R], and does not require
+\f[CR]\-\-sc\f[R].
 .TP
 \f[B]\-\-tn5\-fwd\f[R]=\f[I]INT\f[R]
 Set the forward\-strand Tn5 offset (default: 4 bp).

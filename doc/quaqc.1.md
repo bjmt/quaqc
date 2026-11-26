@@ -353,8 +353,8 @@ accomplished using `samtools` in the following manner during alignment:
 
 **\--bedGraph-ext**=*STR*
 :   As per the `--keep-ext` option, change the default bedGraph filename
-    extension. The bedGraph will always be Gzipped, so not including ".gz"
-    will still lead to a compressed file.
+    extension. Extensions not ending in ".gz" or
+    ".bgz" give a plain text file instead.
 
 **\--bedGraph-scale**=*NUM*
 :   Multiply the bedGraph values by NUM.
@@ -363,6 +363,11 @@ accomplished using `samtools` in the following manner during alignment:
 :   Scale the bedGraph values to reads per million passing nuclear reads
     (combined with `--bedGraph-scale` if both are set). The bedGraph is
     rewritten once at the end of each sample, as the total is only known then.
+
+**\--bedGraph-rpm-peaks**
+:   As per `--bedGraph-rpm`, but scale to reads per million passing nuclear
+    reads in `--peaks` (the FRiP numerator), which makes tracks comparable
+    between samples with different signal-to-noise. Requires `--peaks`.
 
 **\--bed**
 :   Output a BGZF-compressed BED6 file of the alignments passing all filters
@@ -389,8 +394,8 @@ accomplished using `samtools` in the following manner during alignment:
 
 **\--bed-ext**=*STR*
 :   As per the `--keep-ext` option, change the default BED filename
-    extension. The BED files will always be Gzipped, so not including ".gz"
-    will still lead to a compressed file.
+    extension. Extensions not ending in ".gz" or
+    ".bgz" give a plain text file instead.
 
 **\--frags-out**
 :   Output a fragments file of properly paired reads passing all filters
@@ -408,7 +413,8 @@ accomplished using `samtools` in the following manner during alignment:
 
 **\--frags-out-ext**=*STR*
 :   As per the `--keep-ext` option, change the default fragments file
-    extension (.fragments.tsv.gz).
+    extension (.fragments.tsv.gz). Extensions not ending in ".gz" or
+    ".bgz" give a plain text file instead.
 
 **\--quant**=*FILE*
 :   Output a TSV file of counts of reads in the provided peaks (`--peaks`) BED
@@ -526,11 +532,13 @@ accomplished using `samtools` in the following manner during alignment:
 
 **\--peaks-ext**=*STR*
 :   As per the `--keep-ext` option, change the default narrowPeak filename
-    extension. The file is always Gzipped.
+    extension. Extensions not ending in ".gz" or
+    ".bgz" give a plain text file instead.
 
 **\--qscore-ext**=*STR*
 :   As per the `--keep-ext` option, change the default qscore bedGraph
-    filename extension. The file is always Gzipped.
+    filename extension. Extensions not ending in ".gz" or
+    ".bgz" give a plain text file instead.
 
 **\--frags**
 :   Read the inputs as fragments files (e.g. `fragments.tsv.gz` from Cell
@@ -576,8 +584,8 @@ accomplished using `samtools` in the following manner during alignment:
     within 50 bp of a TSS over those in the outermost 100 bp of the
     `--tss-size` window, per base. This differs from the TSS enrichment in the
     report, so the two are not directly comparable. Reads without the tag are
-    left out of the table but not the report. Combine with `--rg-tag` and
-    `-r/-R` to only consider certain barcodes.
+    left out of the table but not the report. Use `--sc-whitelist` to only
+    consider certain barcodes.
 
 **\--sc-tag**=*STR*
 :   The tag holding the cell barcode. The default is CB.
@@ -592,7 +600,18 @@ accomplished using `samtools` in the following manner during alignment:
 
 **\--sc-ext**=*STR*
 :   As per the `--keep-ext` option, change the default barcode table filename
-    extension. The default is .barcodes.tsv.gz.
+    extension. The default is .barcodes.tsv.gz. Extensions not ending in ".gz" or
+    ".bgz" give a plain text file instead.
+
+**\--sc-whitelist**=*FILE*
+:   Only use reads whose `--sc-tag` barcode is listed in FILE (e.g. the
+    barcodes called as cells), one per line; anything after a tab, comma or
+    space is ignored, so CSV files with the barcode in the first column work
+    too. Other reads are left out of the filtered stats, outputs and barcode
+    table, as with `-r/-R`, but still count towards the unfiltered stats.
+    Barcodes must match exactly, including any "-1" suffix, and a warning is
+    given if none of them do. Works with BAMs and `--frags`, and does not
+    require `--sc`.
 
 **\--tn5-fwd**=*INT*
 :   Set the forward-strand Tn5 offset (default: 4 bp). This value is added

@@ -1436,6 +1436,55 @@ test_bedgraph_scale() {
     "$(gzip -dc "$d/b/reads.bedGraph.gz" | awk '{print $1, $2, $3, $4}' | cksum)"
 }
 
+test_bedgraph_rpm_peaks() {
+  local d="$1"
+  mkdir -p "$d/a" "$d/b"
+  # Two pairs (4 reads) inside the peak, one outside: values scale by 1e6 / 4.
+  {
+    chr_header chr1 5000
+    pe_pair a1 chr1  101 50  201 50 42
+    pe_pair a2 chr1  301 50  401 50 42
+    pe_pair b1 chr1 3101 50 3201 50 42
+  } | make_bam "$d/p.bam"
+  printf 'chr1\t0\t1000\n' > "$d/peak.bed"
+  "$QUAQC" -0 -B --peaks "$d/peak.bed" --bedGraph-dir "$d/a" "$d/p.bam" >/dev/null || return 1
+  "$QUAQC" -0 -B --peaks "$d/peak.bed" --bedGraph-rpm-peaks --bedGraph-dir "$d/b" "$d/p.bam" >/dev/null || return 1
+  assert_eq "rpm in peaks" "$(gzip -dc "$d/a/p.bedGraph.gz" | awk '{print $1, $2, $3, 250000 * $4}' | cksum)" \
+    "$(gzip -dc "$d/b/p.bedGraph.gz" | awk '{print $1, $2, $3, $4}' | cksum)" || return 1
+  "$QUAQC" -0 -B --bedGraph-rpm-peaks "$d/p.bam" >/dev/null 2>&1 && return 1
+  return 0
+}
+
+test_plain_text_outputs() {
+  local d="$1"
+  mkdir -p "$d/gz" "$d/txt"
+  "$QUAQC" -0 -B -e --bedGraph-dir "$d/gz" --bed-dir "$d/gz" "$TESTDIR/reads.bam" >/dev/null || return 1
+  "$QUAQC" -0 -B -e --bedGraph-dir "$d/txt" --bed-dir "$d/txt" --bedGraph-ext .bedGraph \
+    --bed-ext .bed --bedGraph-scale 2 "$TESTDIR/reads.bam" >/dev/null || return 1
+  assert_eq "bedGraph plain" "$(head -c 4 "$d/txt/reads.bedGraph")" "$(gzip -dc "$d/gz/reads.bedGraph.gz" | head -c 4)" || return 1
+  assert_eq "bedGraph" "$(gzip -dc "$d/gz/reads.bedGraph.gz" | awk '{print $1, $2, $3, 2 * $4}' | cksum)" \
+    "$(awk '{print $1, $2, $3, $4}' "$d/txt/reads.bedGraph" | cksum)" || return 1
+  assert_eq "bed" "$(gzip -dc "$d/gz/reads.bed.gz" | cksum)" "$(cksum < "$d/txt/reads.bed")"
+}
+
+test_sc_whitelist() {
+  local d="$1"
+  {
+    chr_header chr1 5000
+    pe_pair a1 chr1  101 50  201 50 42 | _cb A-1
+    pe_pair a2 chr1 1101 50 1201 50 42 | _cb A-1
+    pe_pair b1 chr1 2101 50 2201 50 42 | _cb B-1
+    pe_pair u1 chr1 3101 50 3201 50 42
+  } | make_bam "$d/sc.bam"
+  printf 'A-1,1\nC-1\n' > "$d/wl.csv"
+  "$QUAQC" -0 --sc --sc-dir "$d" --sc-whitelist "$d/wl.csv" --json "$d/out.json" "$d/sc.bam" >/dev/null || return 1
+  assert_eq "table" "$(gzip -dc "$d/sc.barcodes.tsv.gz" | tail -n +2 | cut -f1-3 | tr '\t\n' ' ;')" "A-1 4 4;" || return 1
+  local al="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['alignment']"
+  assert_eq "passing" "$(jq_get "$d/out.json" "${al}['passing_filters']")" "4" || return 1
+  printf 'A\n' > "$d/none.txt"
+  "$QUAQC" -0 --sc-whitelist "$d/none.txt" "$d/sc.bam" 2>&1 >/dev/null | grep -q "sc-whitelist"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1583,6 +1632,9 @@ for t in \
   quant_frag \
   mapq_255 \
   bedgraph_scale \
+  bedgraph_rpm_peaks \
+  plain_text_outputs \
+  sc_whitelist \
 ; do
   run_test "$t"
 done

@@ -54,7 +54,16 @@ CHANGES IN DEVELOPMENT VERSION
   from fragments files are 8-9 bp shorter than from the same BAM; the new
   --frags-tn5 option (e.g. 4,5 for Cell Ranger) adds the shift back.
 
-* Added --bedGraph-scale and --bedGraph-rpm to scale bedGraph values.
+* Added --bedGraph-scale, --bedGraph-rpm and --bedGraph-rpm-peaks to scale
+  bedGraph values (the last one per million reads in --peaks).
+
+* Text outputs (--bedGraph, --bed, --frags-out, --sc, --call-peaks and
+  --peaks-qscore) are now written uncompressed when their extension does not
+  end in .gz or .bgz (e.g. --bedGraph-ext .bedGraph). Previously they were
+  always gzipped regardless of the extension.
+
+* Added --sc-whitelist to only use reads from a list of barcodes (such as
+  those called as cells), for both the report and the barcode table.
 
 * Added --quant-frag to count fragments instead of reads with --quant, and
   --mapq-255 to treat MAPQ 255 as a score rather than missing.

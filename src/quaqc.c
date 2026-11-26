@@ -167,6 +167,8 @@ enum opts_enum {
   QUANT_FRAG,
   BG_SCALE,
   BG_RPM,
+  BG_RPM_PEAKS,
+  SC_WHITELIST,
   FRAGS_TN5
 };
 
@@ -254,6 +256,8 @@ static struct option opts_long[] = {
   { "quant-frag",    no_argument,       0, QUANT_FRAG    },
   { "bedGraph-scale", required_argument, 0, BG_SCALE     },
   { "bedGraph-rpm",  no_argument,       0, BG_RPM        },
+  { "bedGraph-rpm-peaks", no_argument,  0, BG_RPM_PEAKS  },
+  { "sc-whitelist",  required_argument, 0, SC_WHITELIST  },
   { "tn5-fwd",       required_argument, 0, TN5_FWD       },
   { "tn5-rev",       required_argument, 0, TN5_REV       },
   { "omit-gc",       no_argument,       0, OMIT_GC       },
@@ -349,6 +353,7 @@ static void help(void) {
     "     --bedGraph-scale NUM   Multiply bedGraph values by this factor.\n"
     "     --bedGraph-rpm         Scale bedGraph values to reads per million passing\n"
     "                            nuclear reads.\n"
+    "     --bedGraph-rpm-peaks   As --bedGraph-rpm, but per million reads in --peaks.\n"
     "\n"
     "BED options:\n"
     " -e, --bed                  Output a gzipped BED6 file of passing reads.\n"
@@ -397,6 +402,7 @@ static void help(void) {
     "     --sc                   Write a per-barcode QC table.\n"
     "     --sc-tag         STR   Tag holding the cell barcode. [%s]\n"
     "     --sc-min-frags   INT   Min passing nuclear fragments to write a barcode. [%d]\n"
+    "     --sc-whitelist   FILE  Only use reads with these barcodes (first column).\n"
     "     --sc-dir         DIR   Directory to output barcode tables if not that of input.\n"
     "     --sc-ext         STR   Filename extension for barcode tables. [%s]\n"
     "\n"
@@ -562,7 +568,8 @@ static void *str_split_and_hash(char *str, int *n, int *dups, const char sep) {
   return h;
 }
 
-static void *read_file_and_hash(const char *fn, int *n, int *dups) {
+// With first_field, only the text before the first tab, comma or space is kept.
+static void *read_file_and_hash(const char *fn, int *n, int *dups, const bool first_field) {
   *n = 0;
   *dups = 0;
   int d, d_n = 0;
@@ -576,6 +583,7 @@ static void *read_file_and_hash(const char *fn, int *n, int *dups) {
   kstream_t *ks = ks_init(fp);
   int ks_len, dret, l_n = 0;
   while ((ks_len = ks_getuntil(ks, KS_SEP_LINE, &str, &dret)) >= 0) {
+    if (first_field) str.s[strcspn(str.s, "\t, \r")] = '\0';
     if (ks_len > 0 && str.s[0] != '\0') {
       l_n++;
       if (l_n > MAX_HASH_SIZE) {
@@ -652,6 +660,7 @@ static void destroy_params(params_t *params) {
   str_hash_destroy(params->mito);           // v
   str_hash_destroy(params->pltd);           // -> Keys owned by argv
   str_hash_destroy(params->tseqs);          // ^
+  str_hash_free_and_destroy(params->sc_wl);
   if (params->trg_owned) {
     str_hash_free_and_destroy(params->trg);
   } else {
@@ -996,7 +1005,7 @@ static int quaqc_main(int argc, char *argv[]) {
         if (params->trg != NULL) {
           quit("Target read groups have already been set (--rg-list).");
         }
-        params->trg = read_file_and_hash(optarg, &trg_n, &d);
+        params->trg = read_file_and_hash(optarg, &trg_n, &d, false);
         params->trg_owned = true;
         if (trg_n == 0) {
           quit("Failed to parse any read groups (--rg-list).");
@@ -1345,6 +1354,28 @@ static int quaqc_main(int argc, char *argv[]) {
       case BG_RPM:
         params->bg_rpm = true;
         break;
+      case BG_RPM_PEAKS:
+        params->bg_rpm_peaks = true;
+        break;
+      case SC_WHITELIST: {
+        if (params->sc_wl != NULL) {
+          quit("--sc-whitelist has already been set.");
+        }
+        int wl_n, d;
+        params->sc_wl = read_file_and_hash(optarg, &wl_n, &d, true);
+        params->sc_wl_fn = optarg;
+        if (wl_n == 0) {
+          quit("Failed to parse any barcodes (--sc-whitelist).");
+        } else if (wl_n == -1) {
+          quit("Too many barcodes specified, max = %'d (--sc-whitelist).", MAX_HASH_SIZE);
+        } else if (wl_n == -2) {
+          quit("Failed to open file (--sc-whitelist).");
+        } else if (wl_n == -3) {
+          warn("Failed to close file (--sc-whitelist).");
+        }
+        if (d > 0) warn("Found duplicate barcodes in --sc-whitelist.");
+        break;
+      }
       case CHROM_SIZES:
         if (params->chrom_sizes != NULL) {
           quit("--chrom-sizes has already been set.");
@@ -1658,8 +1689,14 @@ static int quaqc_main(int argc, char *argv[]) {
   if (params->quant_frag && params->quant_ins) {
     quit("--quant-frag and --quant-ins cannot be used together.");
   }
-  if ((params->bg_rpm || params->bg_scale != 1.0) && !params->bedGraph) {
-    quit("--bedGraph-scale and --bedGraph-rpm require --bedGraph.");
+  if ((params->bg_rpm || params->bg_rpm_peaks || params->bg_scale != 1.0) && !params->bedGraph) {
+    quit("--bedGraph-scale, --bedGraph-rpm and --bedGraph-rpm-peaks require --bedGraph.");
+  }
+  if (params->bg_rpm && params->bg_rpm_peaks) {
+    quit("--bedGraph-rpm and --bedGraph-rpm-peaks cannot be used together.");
+  }
+  if (params->bg_rpm_peaks && params->peaks == NULL) {
+    quit("--bedGraph-rpm-peaks requires --peaks.");
   }
   if ((params->frags_tn5_fwd || params->frags_tn5_rev) && !params->frags) {
     quit("--frags-tn5 can only be used with --frags.");

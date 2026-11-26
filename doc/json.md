@@ -84,8 +84,9 @@ except `read_groups_tag` and `sc_tag` (strings), and `peaks_gsize` and
 | `frags_tn5_fwd`, `frags_tn5_rev` | `--frags-tn5` |
 | `mapq_255` | `--mapq-255` |
 | `quant_frag` | `--quant-frag` |
-| `bedGraph_scale`, `bedGraph_rpm` | `--bedGraph-scale` (1 when unset), `--bedGraph-rpm` |
+| `bedGraph_scale`, `bedGraph_rpm`, `bedGraph_rpm_peaks` | `--bedGraph-scale` (1 when unset), `--bedGraph-rpm`, `--bedGraph-rpm-peaks` |
 | `sc`, `sc_tag`, `sc_min_frags` | `--sc`, `--sc-tag`, `--sc-min-frags` |
+| `sc_whitelist` | `--sc-whitelist` file (null when unset) |
 | `tn5_fwd`, `tn5_rev` | `--tn5-fwd`, `--tn5-rev` |
 | `fast_mode`, `low_mem_mode`, `lenient_mode`, `strict_mode`, `nfr_mode`, `nbr_mode`, `footprint_mode`, `chip_mode` | Whether each preset was used. |
 | `quit_on_sample_error` | `false` if `-c/--continue` was used. |

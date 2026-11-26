@@ -148,6 +148,18 @@ static void attach_pool_bgzf(BGZF *fp, const params_t *params) {
   }
 }
 
+static bool is_gz_name(const char *fn) {
+  const size_t n = strlen(fn);
+  return (n > 3 && strcmp(fn + n - 3, ".gz") == 0) || (n > 4 && strcmp(fn + n - 4, ".bgz") == 0);
+}
+
+// BGZF-compressed if fn ends in .gz or .bgz, plain text otherwise.
+static BGZF *open_text_out(const char *fn, const bool gz, const params_t *params) {
+  BGZF *fp = bgzf_open(fn, gz ? "w" : "wu");
+  if (gz) attach_pool_bgzf(fp, params);
+  return fp;
+}
+
 // --keep ----------------------------------------------------------------------
 
 samFile *init_filtered_bam(bam_hdr_t *hdr, const char *fn, const params_t *params) {
@@ -196,30 +208,29 @@ BGZF *init_bedGraph_f(const char *fn, const params_t *params, char **path) {
     free(bg_fn);
     return NULL;
   }
-  BGZF *bg = bgzf_open(bg_fn, "w");
+  BGZF *bg = open_text_out(bg_fn, is_gz_name(bg_fn), params);
   if (bg == NULL) {
     error(params->qerr, "Cannot create bedGraph file '%s': %s", bg_fn, strerror(errno));
     free(bg_fn);
     return NULL;
   }
   *path = bg_fn;
-  attach_pool_bgzf(bg, params);
   return bg;
 }
 
 // Multiplies the value column of a finished bedGraph by factor, in place.
 int rescale_bedGraph(const char *path, const double factor, const params_t *params) {
   BGZF *in = bgzf_open(path, "r");
-  char *tmp = alloc(strlen(path) + 5);
-  sprintf(tmp, "%s.tmp", path);
-  BGZF *out = bgzf_open(tmp, "w");
+  const size_t tmp_n = strlen(path) + 5;
+  char *tmp = alloc(tmp_n);
+  snprintf(tmp, tmp_n, "%s.tmp", path);
+  BGZF *out = open_text_out(tmp, is_gz_name(path), params);
   if (in == NULL || out == NULL) {
     if (in != NULL) bgzf_close(in);
     if (out != NULL) bgzf_close(out);
     free(tmp);
     return -1;
   }
-  attach_pool_bgzf(out, params);
   kstring_t s = { 0, 0, NULL };
   int ret;
   while ((ret = bgzf_getline(in, '\n', &s)) >= 0) {
@@ -249,14 +260,13 @@ BGZF *init_frags_out_f(const char *fn, const params_t *params) {
     free(fo_fn);
     return NULL;
   }
-  BGZF *fo = bgzf_open(fo_fn, "w");
+  BGZF *fo = open_text_out(fo_fn, is_gz_name(fo_fn), params);
   if (fo == NULL) {
     error(params->qerr, "Cannot create fragments file '%s': %s", fo_fn, strerror(errno));
     free(fo_fn);
     return NULL;
   }
   free(fo_fn);
-  attach_pool_bgzf(fo, params);
   return fo;
 }
 
@@ -269,14 +279,13 @@ BGZF *init_bed_f(const char *fn, const params_t *params) {
     free(bed_fn);
     return NULL;
   }
-  BGZF *bed = bgzf_open(bed_fn, "w");
+  BGZF *bed = open_text_out(bed_fn, is_gz_name(bed_fn), params);
   if (bed == NULL) {
     error(params->qerr, "Cannot create bed file '%s': %s", bed_fn, strerror(errno));
     free(bed_fn);
     return NULL;
   }
   free(bed_fn);
-  attach_pool_bgzf(bed, params);
   return bed;
 }
 
@@ -290,13 +299,12 @@ BGZF *init_sc_f(const char *fn, const params_t *params, char **path) {
     free(sc_fn);
     return NULL;
   }
-  BGZF *sc = bgzf_open(sc_fn, "w");
+  BGZF *sc = open_text_out(sc_fn, is_gz_name(sc_fn), params);
   if (sc == NULL) {
     error(params->qerr, "Cannot create barcode table '%s': %s", sc_fn, strerror(errno));
     free(sc_fn);
     return NULL;
   }
-  attach_pool_bgzf(sc, params);
   *path = sc_fn;
   return sc;
 }
@@ -310,14 +318,13 @@ BGZF *init_peaks_f(const char *fn, const params_t *params) {
     free(pk_fn);
     return NULL;
   }
-  BGZF *pk = bgzf_open(pk_fn, "w");
+  BGZF *pk = open_text_out(pk_fn, is_gz_name(pk_fn), params);
   if (pk == NULL) {
     error(params->qerr, "Cannot create narrowPeak file '%s': %s", pk_fn, strerror(errno));
     free(pk_fn);
     return NULL;
   }
   free(pk_fn);
-  attach_pool_bgzf(pk, params);
   return pk;
 }
 
@@ -328,14 +335,13 @@ BGZF *init_qscore_f(const char *fn, const params_t *params) {
     free(qs_fn);
     return NULL;
   }
-  BGZF *qs = bgzf_open(qs_fn, "w");
+  BGZF *qs = open_text_out(qs_fn, is_gz_name(qs_fn), params);
   if (qs == NULL) {
     error(params->qerr, "Cannot create qscore file '%s': %s", qs_fn, strerror(errno));
     free(qs_fn);
     return NULL;
   }
   free(qs_fn);
-  attach_pool_bgzf(qs, params);
   return qs;
 }
 
@@ -550,6 +556,7 @@ int init_json(const params_t *params) {
   fjson_write(fjson, "    \"quant_frag\": %s,\n", strbool(params->quant_frag));
   fjson_write(fjson, "    \"bedGraph_scale\": %g,\n", params->bg_scale);
   fjson_write(fjson, "    \"bedGraph_rpm\": %s,\n", strbool(params->bg_rpm));
+  fjson_write(fjson, "    \"bedGraph_rpm_peaks\": %s,\n", strbool(params->bg_rpm_peaks));
   if (params->chrom_sizes != NULL) {
     fjson_write(fjson, "    \"chrom_sizes\": \"%s\",\n", json_esc(params->chrom_sizes));
   } else {
@@ -558,6 +565,11 @@ int init_json(const params_t *params) {
   fjson_write(fjson, "    \"sc\": %s,\n", strbool(params->sc));
   fjson_write(fjson, "    \"sc_tag\": \"%s\",\n", json_esc(params->sc_tag));
   fjson_write(fjson, "    \"sc_min_frags\": %d,\n", params->sc_min_frags);
+  if (params->sc_wl_fn != NULL) {
+    fjson_write(fjson, "    \"sc_whitelist\": \"%s\",\n", json_esc(params->sc_wl_fn));
+  } else {
+    fjson_write(fjson, "    \"sc_whitelist\": null,\n");
+  }
   fjson_write(fjson, "    \"tn5_fwd\": %d,\n", params->tn5_fwd);
   fjson_write(fjson, "    \"tn5_rev\": %d,\n", params->tn5_rev);
   fjson_write(fjson, "    \"fast_mode\": %s,\n", strbool(params->fast));

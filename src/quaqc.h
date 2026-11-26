@@ -142,14 +142,15 @@ typedef struct params_t {
   // --frags-out: fragments file output.
   bool frags_out;
   char *frags_out_dir, *frags_out_ext;
-  bool mapq255, quant_frag, bg_rpm;
+  bool mapq255, quant_frag, bg_rpm, bg_rpm_peaks;
   double bg_scale;
   // --sc: per-barcode table; sc_tss holds the TSS intervals as given.
   bool sc;
   char *tss_fn;
   void *sc_tss;
-  char *sc_tag, *sc_dir, *sc_ext;
+  char *sc_tag, *sc_dir, *sc_ext, *sc_wl_fn;
   int sc_min_frags;
+  void *sc_wl;  // --sc-whitelist barcodes
   htsThreadPool tpool;
   bool use_2nd, use_chi, use_nomate, use_dups, use_all;
   bool lenient, strict, nfr, nbr, use_dovetail;
