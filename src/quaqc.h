@@ -138,6 +138,7 @@ typedef struct params_t {
   // --frags: fragments file input, with sequence lengths from --chrom-sizes.
   bool frags;
   char *chrom_sizes;
+  int frags_tn5_fwd, frags_tn5_rev;  // shift the fragments file was made with
   // --frags-out: fragments file output.
   bool frags_out;
   char *frags_out_dir, *frags_out_ext;

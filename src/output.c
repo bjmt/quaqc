@@ -544,6 +544,8 @@ int init_json(const params_t *params) {
   fjson_write(fjson, "    \"peaks_split\": %g,\n", params->peaks_split_prom);
   fjson_write(fjson, "    \"frags\": %s,\n", strbool(params->frags));
   fjson_write(fjson, "    \"frags_out\": %s,\n", strbool(params->frags_out));
+  fjson_write(fjson, "    \"frags_tn5_fwd\": %d,\n", params->frags_tn5_fwd);
+  fjson_write(fjson, "    \"frags_tn5_rev\": %d,\n", params->frags_tn5_rev);
   fjson_write(fjson, "    \"mapq_255\": %s,\n", strbool(params->mapq255));
   fjson_write(fjson, "    \"quant_frag\": %s,\n", strbool(params->quant_frag));
   fjson_write(fjson, "    \"bedGraph_scale\": %g,\n", params->bg_scale);

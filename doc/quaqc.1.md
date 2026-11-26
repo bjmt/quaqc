@@ -547,8 +547,14 @@ accomplished using `samtools` in the following manner during alignment:
     Note that Tn5-adjusted fragments are 8-9 bp shorter than the read pairs
     they come from (Cell Ranger uses +4/-5, `--frags-out` +4/-4), which shifts
     the fragment size stats, size classes and `--min-flen`/`--max-flen`
-    filtering, so these are not directly comparable with reports from BAMs.
-    Cannot be combined with `--keep`.
+    filtering; use `--frags-tn5` to make these comparable with reports from
+    BAMs. Cannot be combined with `--keep`.
+
+**\--frags-tn5**=*FWD,REV*
+:   The Tn5 shift the fragments file was made with (4,5 for Cell Ranger, 4,4
+    for `--frags-out`), added back to fragment sizes so that they match those
+    of the original read pairs. Insertion sites are unaffected. The default
+    is 0,0, which uses the fragment sizes as written.
 
 **\--chrom-sizes**=*FILE*
 :   Sequence names and lengths for `--frags`, from the first two columns of

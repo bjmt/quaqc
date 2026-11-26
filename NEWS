@@ -51,7 +51,8 @@ CHANGES IN DEVELOPMENT VERSION
 * Added --frags-out to write a Cell Ranger-style fragments file (with
   barcodes and duplicate counts) from a BAM, which --frags can read back.
   As with Cell Ranger's files, the ends are Tn5-adjusted, so fragment sizes
-  from fragments files are 8-9 bp shorter than from the same BAM.
+  from fragments files are 8-9 bp shorter than from the same BAM; the new
+  --frags-tn5 option (e.g. 4,5 for Cell Ranger) adds the shift back.
 
 * Added --bedGraph-scale and --bedGraph-rpm to scale bedGraph values.
 

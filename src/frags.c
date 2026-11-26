@@ -262,12 +262,14 @@ int frags_next(frags_t *f, const int tid, bam1_t *aln) {
     return -1;
   }
   const hts_pos_t len = f->p_end - f->p_beg;
+  // The template length (fragment size) restores the --frags-tn5 shift.
+  const hts_pos_t tn5 = f->params->frags_tn5_fwd + f->params->frags_tn5_rev;
   if (f->emitted == 0) {
     const char *qname = f->bc.l > 0 ? f->bc.s : "frag";
     const uint32_t cigar = bam_cigar_gen(len, BAM_CMATCH);
     const size_t l_aux = f->bc.l > 0 ? f->bc.l + 4 : 0;
     if (bam_set1(aln, strlen(qname), qname, 0, tid, f->p_beg, 255, 1, &cigar,
-          tid, f->p_beg, len, 0, NULL, NULL, l_aux) < 0 ||
+          tid, f->p_beg, len + tn5, 0, NULL, NULL, l_aux) < 0 ||
         (f->bc.l > 0 && bam_aux_append(aln, f->params->sc_tag, 'Z', (int) f->bc.l + 1,
           (const uint8_t *) f->bc.s) < 0)) {
       error(f->params->qerr, "Failed to build a record from '%s' (line %"PRId64").", f->fn, f->line_n);
@@ -281,7 +283,7 @@ int frags_next(frags_t *f, const int tid, bam1_t *aln) {
   aln->core.flag = BAM_FPAIRED | BAM_FPROPER_PAIR |
     (rev ? BAM_FREVERSE | BAM_FREAD2 : BAM_FMREVERSE | BAM_FREAD1) |
     (f->emitted >= 2 ? BAM_FDUP : 0);
-  aln->core.isize = rev ? -len : len;
+  aln->core.isize = rev ? -(len + tn5) : len + tn5;
   if (++f->emitted == 2 * f->p_count) f->pending = false;
   return 0;
 }

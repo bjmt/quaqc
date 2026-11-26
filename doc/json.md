@@ -81,6 +81,7 @@ except `read_groups_tag` and `sc_tag` (strings), and `peaks_gsize` and
 | `peaks_split` | `--peaks-split` (0 when not splitting). |
 | `frags`, `chrom_sizes` | `--frags`, and the `--chrom-sizes` file (or null). |
 | `frags_out` | `--frags-out` |
+| `frags_tn5_fwd`, `frags_tn5_rev` | `--frags-tn5` |
 | `mapq_255` | `--mapq-255` |
 | `quant_frag` | `--quant-frag` |
 | `bedGraph_scale`, `bedGraph_rpm` | `--bedGraph-scale` (1 when unset), `--bedGraph-rpm` |

@@ -166,7 +166,8 @@ enum opts_enum {
   MAPQ_255,
   QUANT_FRAG,
   BG_SCALE,
-  BG_RPM
+  BG_RPM,
+  FRAGS_TN5
 };
 
 static const char *opts_short = "m:p:n:t:b:2q:o:Sk:K:j:BfhcvJ:0P:T:NDO:AdLi:r:R:VeQ:";
@@ -246,6 +247,7 @@ static struct option opts_long[] = {
   { "frags",         no_argument,       0, FRAGS         },
   { "chrom-sizes",   required_argument, 0, CHROM_SIZES   },
   { "frags-out",     no_argument,       0, FRAGS_OUT     },
+  { "frags-tn5",     required_argument, 0, FRAGS_TN5     },
   { "frags-out-dir", required_argument, 0, FRAGS_OUT_DIR },
   { "frags-out-ext", required_argument, 0, FRAGS_OUT_EXT },
   { "mapq-255",      no_argument,       0, MAPQ_255      },
@@ -390,6 +392,8 @@ static void help(void) {
     "     --frags                Inputs are fragments files (e.g. from Cell Ranger).\n"
     "     --chrom-sizes    FILE  Sequence names and lengths for --frags (or a .fai).\n"
     "                            Without it, lengths come from the largest fragment end.\n"
+    "     --frags-tn5      F,R   Tn5 shift the fragments were made with, added back\n"
+    "                            to fragment sizes (Cell Ranger: 4,5). [0,0]\n"
     "     --sc                   Write a per-barcode QC table.\n"
     "     --sc-tag         STR   Tag holding the cell barcode. [%s]\n"
     "     --sc-min-frags   INT   Min passing nuclear fragments to write a barcode. [%d]\n"
@@ -1312,6 +1316,12 @@ static int quaqc_main(int argc, char *argv[]) {
       case FRAGS_OUT:
         params->frags_out = true;
         break;
+      case FRAGS_TN5:
+        if (sscanf(optarg, "%d,%d", &params->frags_tn5_fwd, &params->frags_tn5_rev) != 2 ||
+            params->frags_tn5_fwd < 0 || params->frags_tn5_rev < 0) {
+          quit("--frags-tn5 must be two non-negative integers, e.g. 4,5.");
+        }
+        break;
       case FRAGS_OUT_DIR:
         params->frags_out_dir = optarg;
         if (!check_dir(params->frags_out_dir)) {
@@ -1650,6 +1660,9 @@ static int quaqc_main(int argc, char *argv[]) {
   }
   if ((params->bg_rpm || params->bg_scale != 1.0) && !params->bedGraph) {
     quit("--bedGraph-scale and --bedGraph-rpm require --bedGraph.");
+  }
+  if ((params->frags_tn5_fwd || params->frags_tn5_rev) && !params->frags) {
+    quit("--frags-tn5 can only be used with --frags.");
   }
   if (params->chrom_sizes != NULL && !params->frags) {
     quit("--chrom-sizes can only be used with --frags.");

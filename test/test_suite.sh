@@ -1385,6 +1385,19 @@ test_frags_out() {
     "chr1 104 246 A-1 2;chr1 104 246 B-1 1;chr1 1004 1146 . 1;"
 }
 
+test_frags_tn5() {
+  local d="$1"
+  # A 300 bp pair written with +4/-4 is a 292 bp fragment; --frags-tn5 4,4 restores 300.
+  printf 'chr1\t104\t396\t.\t1\n' > "$d/f.tsv"
+  printf 'chr1\t5000\n' > "$d/sizes.txt"
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" --json "$d/a.json" "$d/f.tsv" >/dev/null || return 1
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" --frags-tn5 4,4 --frags-out --frags-out-dir "$d" --json "$d/b.json" "$d/f.tsv" >/dev/null || return 1
+  local fr="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['fragment']['size_average']"
+  assert_eq "as written" "$(jq_get "$d/a.json" "$fr")" "292.0" || return 1
+  assert_eq "restored" "$(jq_get "$d/b.json" "$fr")" "300.0" || return 1
+  assert_eq "written back unchanged" "$(gzip -dc "$d/f.fragments.tsv.gz")" "$(cat "$d/f.tsv")"
+}
+
 test_quant_frag() {
   local d="$1"
   {
@@ -1566,6 +1579,7 @@ for t in \
   frags_unsorted \
   frags_matches_bam \
   frags_out \
+  frags_tn5 \
   quant_frag \
   mapq_255 \
   bedgraph_scale \

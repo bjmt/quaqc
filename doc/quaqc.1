@@ -643,9 +643,17 @@ each fragment once, and FRiP and \f[CR]\-\-quant\f[R] count insertions.
 Note that Tn5\-adjusted fragments are 8\-9 bp shorter than the read
 pairs they come from (Cell Ranger uses +4/\-5, \f[CR]\-\-frags\-out\f[R]
 +4/\-4), which shifts the fragment size stats, size classes and
-\f[CR]\-\-min\-flen\f[R]/\f[CR]\-\-max\-flen\f[R] filtering, so these
-are not directly comparable with reports from BAMs.
+\f[CR]\-\-min\-flen\f[R]/\f[CR]\-\-max\-flen\f[R] filtering; use
+\f[CR]\-\-frags\-tn5\f[R] to make these comparable with reports from
+BAMs.
 Cannot be combined with \f[CR]\-\-keep\f[R].
+.TP
+\f[B]\-\-frags\-tn5\f[R]=\f[I]FWD,REV\f[R]
+The Tn5 shift the fragments file was made with (4,5 for Cell Ranger, 4,4
+for \f[CR]\-\-frags\-out\f[R]), added back to fragment sizes so that
+they match those of the original read pairs.
+Insertion sites are unaffected.
+The default is 0,0, which uses the fragment sizes as written.
 .TP
 \f[B]\-\-chrom\-sizes\f[R]=\f[I]FILE\f[R]
 Sequence names and lengths for \f[CR]\-\-frags\f[R], from the first two

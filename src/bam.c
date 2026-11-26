@@ -915,7 +915,8 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
   if (params->frags_out) {
     fo.f = init_frags_out_f(fn, params);
     fo.fwd = params->tn5_fwd;
-    fo.rev = params->tn5_rev;
+    // With --frags, undo the size restored by --frags-tn5 to write ends as read.
+    fo.rev = params->frags ? params->frags_tn5_fwd + params->frags_tn5_rev : params->tn5_rev;
   }
 
   if (params->bed) {
@@ -1265,7 +1266,7 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
                 // Once per fragment by its span (or the read's, if single-end).
                 quant_peak_index = -1;
                 if ((aln->core.flag & BAM_FPAIRED) == 0 || is_leftmost_mate(aln)) {
-                  const hts_pos_t fend = (aln->core.flag & BAM_FPAIRED) != 0 ?
+                  const hts_pos_t fend = fr == NULL && (aln->core.flag & BAM_FPAIRED) != 0 ?
                     aln->core.pos + llabs(aln->core.isize) : qend;
                   quant_beg = max(0, aln->core.pos + quant_tn5_fwd);
                   quant_end = max(quant_beg + 1, fend - quant_tn5_rev);
