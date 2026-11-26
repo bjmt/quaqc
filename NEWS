@@ -22,13 +22,6 @@ CHANGES IN DEVELOPMENT VERSION
   passing nuclear read (4 bytes each), so the BAM is not read a second time
   (with --low-mem it is instead re-read, twice, one chromosome at a time).
 
-* Tied p-values now get a single q-value during peak calling, with each
-  distinct p-value ranked at 1 + the base pairs scored above it (as MACS3
-  does). Previously the q-value of tied p-values depended on how qsort()
-  happened to order them, which can differ between platforms. On two
-  Arabidopsis ATAC-seq samples the called peaks are identical, and q-values
-  move by at most 0.0023.
-
 * Faster read processing in the QC pass itself. GC content is now counted 16
   bases at a time, read depth is tracked with a difference array instead of
   per base (together roughly 1.8 to 0.55 seconds for 25 M reads), BED
@@ -48,25 +41,13 @@ CHANGES IN DEVELOPMENT VERSION
   system-wide shared libdeflate instead (see INSTALL); builds against a
   system-wide HTSlib (hts_dyn=1, as for Bioconda) are unaffected.
 
-* Added --frags-out to write a Cell Ranger-style fragments file (with
-  barcodes and duplicate counts) from a BAM, which --frags can read back.
-  As with Cell Ranger's files, the ends are Tn5-adjusted, so fragment sizes
-  from fragments files are 8-9 bp shorter than from the same BAM; the new
-  --frags-tn5 option (e.g. 4,5 for Cell Ranger) adds the shift back.
-
-* Added --bedGraph-scale, --bedGraph-rpm and --bedGraph-rpm-peaks to scale
-  bedGraph values (the last one per million reads in --peaks).
-
-* Text outputs (--bedGraph, --bed, --frags-out, --sc, --call-peaks and
-  --peaks-qscore) are now written uncompressed when their extension does not
-  end in .gz or .bgz (e.g. --bedGraph-ext .bedGraph). Previously they were
-  always gzipped regardless of the extension.
+* Added --sc for single-cell data, which writes a per-barcode QC table
+  (reads, fragments, duplicates, organelle and blacklist fractions, FRiP, TSS
+  enrichment and nucleosome ratio) grouped by the CB tag (see --sc-tag). The per-barcode TSS enrichment is
+  calculated as in Signac, so it differs from the one in the report.
 
 * Added --sc-whitelist to only use reads from a list of barcodes (such as
   those called as cells), for both the report and the barcode table.
-
-* Added --quant-frag to count fragments instead of reads with --quant, and
-  --mapq-255 to treat MAPQ 255 as a score rather than missing.
 
 * Added --frags to read fragments files (e.g. from Cell Ranger) instead of
   BAMs, with sequence lengths from --chrom-sizes (or a FASTA index), or else
@@ -75,11 +56,11 @@ CHANGES IN DEVELOPMENT VERSION
   the same read pairs, a fragments file and a BAM give identical peaks, TSS
   enrichment and library complexity.
 
-* Added --sc for single-cell data, which writes a per-barcode QC table
-  (reads, fragments, duplicates, organelle and blacklist fractions, FRiP, TSS
-  enrichment and nucleosome ratio) grouped by the CB tag (see --sc-tag).
-
-* Fixed a crash on exit when read groups were given with -r/--rg-names.
+* Added --frags-out to write a Cell Ranger-style fragments file (with
+  barcodes and duplicate counts) from a BAM, which --frags can read back.
+  As with Cell Ranger's files, the ends are Tn5-adjusted, so fragment sizes
+  from fragments files are 8-9 bp shorter than from the same BAM; the new
+  --frags-tn5 option (e.g. 4,5 for Cell Ranger) adds the shift back.
 
 * Added ENCODE library complexity metrics (NRF, PBC1, PBC2), computed from
   fragment positions rather than duplicate flags (and within each barcode
@@ -87,13 +68,24 @@ CHANGES IN DEVELOPMENT VERSION
 
 * Added nucleosome size classes for fragments (as in ATACseqQC).
 
-* The JSON now includes per-sequence stats ("sequences").
+* Added --bedGraph-scale, --bedGraph-rpm and --bedGraph-rpm-peaks to scale
+  bedGraph values (the last one per million reads in --peaks).
+
+* Added --quant-frag to count fragments instead of reads with --quant, and
+  --mapq-255 to treat MAPQ 255 as a score rather than missing.
+
+* Text outputs (--bedGraph, --bed, --frags-out, --sc, --call-peaks and
+  --peaks-qscore) are now written uncompressed when their extension does not
+  end in .gz or .bgz (e.g. --bedGraph-ext .bedGraph). Previously they were
+  always gzipped regardless of the extension.
 
 * Genome coverage is now reported with --omit-depth (and so --fast) too,
   computed from the bases spanned by passing reads; it only differs from the
   usual value in counting deletions as covered (by ~0.001% on a typical
   sample). In the JSON, "depth" is then an object with only genome_cov set
   (and its other fields null), rather than null altogether.
+
+* The JSON now includes per-sequence stats ("sequences").
 
 * The layout of the JSON output (-J/--json) is now documented in
   doc/json.md, and a few of its parameters have been tidied up: the peak
@@ -106,9 +98,12 @@ CHANGES IN DEVELOPMENT VERSION
   quotes. A missing input BAM also no longer leaves behind a truncated JSON
   file.
 
-* Editing a header file now rebuilds every object that includes it (the
-  Makefile previously only tracked the .c files, which could silently leave
-  stale objects behind).
+* Tied p-values now get a single q-value during peak calling, with each
+  distinct p-value ranked at 1 + the base pairs scored above it (as MACS3
+  does). Previously the q-value of tied p-values depended on how qsort()
+  happened to order them, which can differ between platforms. On two
+  Arabidopsis ATAC-seq samples the called peaks are identical, and q-values
+  move by at most 0.0023.
 
 * Fixed CIGAR handling in the read depth and GC content calculations. Depth
   advanced its reference offset on soft clips and insertions, shifting those
@@ -142,6 +137,12 @@ CHANGES IN DEVELOPMENT VERSION
   and always fell in regions with no actual coverage.
 
 * Fixed a crash when --quant was given in its short form, -Q.
+
+* Fixed a crash on exit when read groups were given with -r/--rg-names.
+
+* Editing a header file now rebuilds every object that includes it (the
+  Makefile previously only tracked the .c files, which could silently leave
+  stale objects behind).
 
 CHANGES IN VERSION 1.7 (2026-09-08)
 -----------------------------------

@@ -591,7 +591,9 @@ static void *read_file_and_hash(const char *fn, int *n, int *dups, const bool fi
         str_hash_free_and_destroy(h);
         return NULL;
       }
-      d = str_hash_add(h, strdup(str.s));
+      char *key = strdup(str.s);
+      d = str_hash_add(h, key);
+      if (d == 0) free(key);
       d_n += d == 0;
     }
   }

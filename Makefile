@@ -160,7 +160,9 @@ objects := $(patsubst %.c,%.o,$(wildcard src/*.c))
 
 -include $(objects:.o=.d)
 
-quaqc: $(objects) $(DEFLATELIB)
+# Bundled libraries are not prerequisites, so `make install` after a
+# hts_dyn=1 build (as in Bioconda) does not try to relink against them.
+quaqc: $(objects)
 	$(CC) $(CFLAGS) $(LDFLAGS) $(objects) -o $@ $(HTSLIB) $(DEFLATELIB) $(ZLIB) $(LDLIBS)
 
 test: quaqc
