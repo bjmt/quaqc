@@ -16,6 +16,18 @@ CHANGES IN DEVELOPMENT VERSION
   were affected (about 1% in typical ATAC-seq data), so reported values change
   very slightly.
 
+* Fixed missed overlaps with --target-list, --blacklist and --peaks (without
+  --quant) when the BED file had overlapping or touching intervals. These are
+  merged on input, but the lookup index was not rebuilt afterwards, so some
+  reads were not recognised as overlapping an interval: e.g. ~3.6% of
+  blacklisted reads went undetected in one test. This affected the visible
+  and passing read counts with -t/-b and FRiP with --peaks.
+
+* BED interval lookups no longer read past the end of their bin index when a
+  chromosome has more intervals than 8 kb bins. Besides being out of bounds,
+  this made lookups scan from arbitrary offsets: a run with a dense blacklist
+  drops from ~2.6 to ~0.7 seconds.
+
 * Fixed a crash when --quant was given as its short form, -Q.
 
 * Fixed --quant adding every passing read on a nuclear sequence with no peaks

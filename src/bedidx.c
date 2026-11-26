@@ -75,11 +75,13 @@ KSORT_INIT_STATIC(hts_pair_pos_strand_t, hts_pair_pos_strand_t, lt_pair_pos)
  * @field n            actual number of elements contained by a
  * @field m            number of allocated elements to a (n <= m)
  * @field *idx         index array for computing the minimum offset
+ * @field l            number of entries in idx (bins of 2^LIDX_SHIFT bp)
  */
 typedef struct {
     int n, m;
     hts_pair_pos_strand_t *a;
     int *idx;
+    int l;
     int filter;
 } bed_reglist_t;
 
@@ -119,7 +121,7 @@ void bed_print(void *reg_hash) {
 }
 #endif
 
-static int *bed_index_core(int n, hts_pair_pos_strand_t *a)
+static int *bed_index_core(int n, hts_pair_pos_strand_t *a, int *idx_len)
 {
     int i, j, l, *idx, *new_idx;
     l = 0; idx = 0;
@@ -145,6 +147,7 @@ static int *bed_index_core(int n, hts_pair_pos_strand_t *a)
             if (idx[j] < 0)
                 idx[j] = i;
     }
+    *idx_len = l;
     return idx;
 }
 
@@ -157,7 +160,8 @@ static void bed_index(void *_h)
             bed_reglist_t *p = &kh_val(h, k);
             if (p->idx) free(p->idx);
             ks_introsort(hts_pair_pos_strand_t, p->n, p->a);
-            p->idx = bed_index_core(p->n, p->a);
+            p->l = 0;
+            p->idx = bed_index_core(p->n, p->a, &p->l);
         }
     }
 }
@@ -214,23 +218,22 @@ void bed_resize(void *_h, const hts_pos_t up, const hts_pos_t down) {
     bed_index(_h);
 }
 
+// Index of the first interval that could overlap a range starting at beg.
+// Returns p->n when beg lies past the last indexed bin, since no interval can
+// reach that far. (The htslib original compared the bin against p->n, the
+// number of intervals, rather than the length of idx, and could read past
+// the end of idx when a chromosome had more intervals than bins.)
 static int bed_minoff(const bed_reglist_t *p, hts_pos_t beg) {
-    int i, min_off=0;
-
-    if (p && p->idx) {
-        min_off = (beg>>LIDX_SHIFT >= p->n)? p->idx[p->n-1] : p->idx[beg>>LIDX_SHIFT];
-        if (min_off < 0) { // TODO: this block can be improved, but speed should not matter too much here
-            hts_pos_t n = beg>>LIDX_SHIFT;
-            if (n > p->n)
-                n = p->n;
-            for (i = n - 1; i >= 0; --i)
-                if (p->idx[i] >= 0)
-                    break;
-            min_off = i >= 0? p->idx[i] : 0;
-        }
-    }
-
-    return min_off;
+    if (!p || !p->idx || p->n == 0) return 0;
+    const hts_pos_t bin = beg >> LIDX_SHIFT;
+    if (bin >= p->l) return p->n;
+    if (p->idx[bin] >= 0) return p->idx[bin];
+    // No interval touches this bin; start from the last bin before it that
+    // has one, which is conservative but correct.
+    for (hts_pos_t i = bin - 1; i >= 0; --i)
+        if (p->idx[i] >= 0)
+            return p->idx[i];
+    return 0;
 }
 
 // Returns the namei of the first overlapping interval, or -1 for no overlap.
@@ -449,6 +452,11 @@ void bed_unify(void *reg_hash) {
           p->a[k].strand = '.';
         }
     }
+
+    // Merging moved intervals to lower indices, so the bin index built by
+    // bed_read() now points past the intervals it should; rebuild it. (The
+    // list is still sorted, so this does not reorder anything.)
+    bed_index(reg_hash);
 }
 
 // Calculate the sum of ranges covering a particular sequence.

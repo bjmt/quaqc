@@ -1092,6 +1092,28 @@ test_quant_short_flag() {
   assert_file_exists "$d/counts.tsv"
 }
 
+# --- Regression: stale BED bin index after merging overlapping intervals ---
+# bed_unify() merged intervals without rebuilding the bin index, so lookups
+# could start past the interval they needed and miss blacklisted reads.
+test_blacklist_merged_intervals() {
+  local d="$1"
+  local seq; seq=$(python3 -c "print('ACGT'*12+'AC', end='')")
+  {
+    chr_header chr1 200000
+    printf 'r1\t0\tchr1\t50201\t60\t50M\t*\t0\t0\t%s\t*\n' "$seq"
+    printf 'r2\t0\tchr1\t150001\t60\t50M\t*\t0\t0\t%s\t*\n' "$seq"
+  } | make_bam "$d/bl.bam"
+  # 600 copies of one interval (merged into one), then 300 spaced intervals
+  # from 10kb to 100kb; r1 overlaps the one at 50200-50250, r2 overlaps none.
+  python3 -c "
+for _ in range(600): print('chr1\t100\t200')
+for k in range(300): print('chr1\t%d\t%d' % (10000 + 300 * k, 10050 + 300 * k))
+" > "$d/black.bed"
+  "$QUAQC" -0 --json "$d/out.json" --blacklist "$d/black.bed" "$d/bl.bam" >/dev/null
+  assert_eq "blacklisted" "$(jq_get "$d/out.json" \
+    "d['quaqc_reports'][0]['report']['unfiltered_read_stats']['total']['blacklisted']")" "1"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1216,6 +1238,7 @@ for t in \
   bedgraph_no_ghosts \
   quant_peak_free_chrom \
   quant_short_flag \
+  blacklist_merged_intervals \
 ; do
   run_test "$t"
 done
