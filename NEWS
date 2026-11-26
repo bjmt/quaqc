@@ -16,6 +16,8 @@ CHANGES IN DEVELOPMENT VERSION
   were affected (about 1% in typical ATAC-seq data), so reported values change
   very slightly.
 
+* Fixed a crash when --quant was given as its short form, -Q.
+
 * Fixed --quant adding every passing read on a nuclear sequence with no peaks
   in the --peaks file (e.g. unplaced contigs or scaffolds) to the count of the
   first peak in the file. Other peaks were not affected.

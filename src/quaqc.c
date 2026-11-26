@@ -155,7 +155,7 @@ enum opts_enum {
   QSCORE_EXT
 };
 
-static const char *opts_short = "m:p:n:t:b:2q:o:t:Sk:K:j:BfhcvJ:0P:T:NDO:AdLi:r:R:VeQ";
+static const char *opts_short = "m:p:n:t:b:2q:o:Sk:K:j:BfhcvJ:0P:T:NDO:AdLi:r:R:VeQ:";
 
 static struct option opts_long[] = {
   { "mitochondria",  required_argument, 0, MITOCHONDRIA  },

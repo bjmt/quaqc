@@ -1082,6 +1082,16 @@ test_quant_peak_free_chrom() {
   assert_eq "pk2 count" "$(awk '$1 == "pk2" {print $2}' "$d/counts.tsv")" "0"
 }
 
+# --- Regression: -Q was declared without an argument and crashed ---
+test_quant_short_flag() {
+  local d="$1"
+  cp "$SHARED/basic_pe.bam"     "$d/b.bam"
+  cp "$SHARED/basic_pe.bam.bai" "$d/b.bam.bai"
+  printf 'chr1\t0\t500\tpk1\n' > "$d/peaks.bed"
+  "$QUAQC" -0 -P "$d/peaks.bed" -Q "$d/counts.tsv" "$d/b.bam" >/dev/null || return 1
+  assert_file_exists "$d/counts.tsv"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1205,6 +1215,7 @@ for t in \
   gc_with_deletion \
   bedgraph_no_ghosts \
   quant_peak_free_chrom \
+  quant_short_flag \
 ; do
   run_test "$t"
 done
