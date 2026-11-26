@@ -114,11 +114,15 @@ CHANGES IN DEVELOPMENT VERSION
   very slightly.
 
 * Fixed missed overlaps with --target-list, --blacklist and --peaks (without
-  --quant) when the BED file had overlapping or touching intervals. These are
-  merged on input, but the lookup index was not rebuilt afterwards, so some
-  reads were not recognized as overlapping an interval (~3.6% of blacklisted
-  reads went undetected in one test). This affected the visible and passing
-  read counts with -t/-b, and FRiP with --peaks.
+  --quant) when the BED file had overlapping or touching intervals. These
+  are merged on input, but the lookup index was not rebuilt afterwards, so
+  many reads were not recognized as overlapping an interval. This affected
+  the visible and passing read counts with -t/-b (~3.6% of blacklisted reads
+  went undetected in one test), and could make FRiP with --peaks far too
+  low: for the sample in the quaqcr tutorial, a peak file in which 104 of
+  4,661 peaks overlap gave a FRiP of 0.014 instead of 0.316. FRiP values
+  from earlier versions should be recalculated if the peak file has any
+  overlapping or touching peaks.
 
 * BED interval lookups no longer read past the end of their bin index when a
   chromosome has more intervals than 8 kb bins. Besides being out of bounds,
