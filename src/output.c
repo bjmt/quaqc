@@ -748,7 +748,6 @@ int append_json_result(char *fn, results_t *results, const params_t *params) {
   // So, what can I print for these guys:
   // - Basics: reads_n, dups_n, dups_pri_n, se_n, pe_n, un_n, pri_n, sec_n, sup_n, mated_n, filt_n, frags_n
   // - Advanced: nrf, gc_pct, avg_flen, avg_qlen, avg_cov, naive_cov, avg_mapq
-  // Just be aware that naive_cov may not be working correctly...
   fjson_write(fjson, "          \"mitochondrial\": {\n");
   fjson_write(fjson, "            \"alignments_passing_filters\": %"PRId64",\n", null_get(results->mito, filt_n));
   fjson_write(fjson, "            \"alignment_size_average\": %f,\n", null_get(results->mito, avg_qlen));

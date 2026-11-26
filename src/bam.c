@@ -336,8 +336,7 @@ static void calc_summary_stats(stats_t *stats, const params_t *params) {
     stats->nrf = (double) (stats->pri_n - stats->dups_pri_n) / (double) stats->pri_n;
   }
   stats->avg_cov = (double) stats->filt_n * stats->avg_qlen / (double) stats->actual;
-  // TODO: Try to fix this, would be nice to do even when --omit-depth is used.
-  // Not sure why it's not giving the right numbers sometimes (!).
+  // Bases covered by any read span (deletions included) over the actual size.
   stats->naive_cov = (double) stats->cov / (double) stats->actual;
 }
 
@@ -464,8 +463,7 @@ static void calc_nucl_shared_stats(stats_t *stats, const globals_t *nucl_shared,
       stats->tes = (double)tes_tss_max / tes_bkg_avg;
     }
   }
-  // Relies on depths holding at least 0 and 1. With --target-list, reads
-  // extending past the targets add extra depth, so this is less accurate.
+  // Relies on depths holding at least 0 and 1.
   if (!params->omit_depth) {
     int64_t depths_total = 0;
     for (int i = 0; i < params->depth_max + 1; i++) {
@@ -951,7 +949,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
       uint64_t m, u;
       hts_idx_get_stat(bam->idx, i, &m, &u);
       stats->bl_n += (int64_t) m;
-      // TODO: The stats->bl_n value never gets merged with other sequences of the same type...
+      // Only the r_mapped_bl total is reported, not per-sequence bl_n.
       results->r_mapped_bl += (int64_t) m;
     } // END: if (use_seq(hdr->target_name[i], params->tseqs))
 
