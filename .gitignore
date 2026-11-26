@@ -10,6 +10,8 @@ libs/htslib/config.log
 libs/htslib/config.mk
 libs/htslib/config.status
 libs/htslib/config_vars.h
+libs/htslib/htslib.pc.tmp
+libs/htslib/htslib_static.mk
 libs/htslib/version.h
 libs/zlib/Makefile
 libs/zlib/configure.log

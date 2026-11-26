@@ -22,6 +22,7 @@ CFLAGS  +=-std=gnu99
 LDLIBS  +=-lm -lpthread
 ZDIR    ?=./libs/zlib
 HTSDIR  ?=./libs/htslib
+DEFLDIR ?=./libs/libdeflate
 PREFIX  ?=/usr/local
 BINDIR  ?=bin
 MANDIR  ?=share/man/man1
@@ -38,13 +39,16 @@ release: CFLAGS+=-DNDEBUG -O3 -flto
 # release: LDFLAGS+=-dead_strip
 release: quaqc
 
-release-full: libz libhts release
+release-full: libz libdeflate libhts release
 
 ZOPS=
 ZLIB=
 
 HTSOPS=
 HTSLIB=
+HTS_CPPFLAGS=
+HTS_LDFLAGS=
+DEFLATELIB=
 
 ifneq ($(native),)
 	CFLAGS+=-march=native
@@ -72,12 +76,26 @@ ifneq ($(shell uname -s),Darwin)
 endif
 endif
 
-ifeq ($(with_deflate),)
-	HTSOPS+=--without-libdeflate 
+# libdeflate: bundled and static by default; no_deflate=1 to build without it,
+# deflate_dyn=1 (or with_deflate=1) to use a system shared library instead.
+ifneq ($(with_deflate),)
+	deflate_dyn=1
+endif
+ifneq ($(no_deflate),)
+	HTSOPS+=--without-libdeflate
+else ifneq ($(deflate_dyn),)
+	HTSOPS+=--with-libdeflate
+	LDLIBS+=-ldeflate
+else
+	HTSOPS+=--with-libdeflate
+	HTS_CPPFLAGS+=-I$(abspath $(DEFLDIR))
+	HTS_LDFLAGS+=-L$(abspath $(DEFLDIR))
+	DEFLATELIB=$(DEFLDIR)/libdeflate.a
 endif
 
 ifeq ($(z_dyn),)
-	HTSOPS+=LDFLAGS=-L$(ZDIR) CPPFLAGS=-I$(ZDIR)
+	HTS_CPPFLAGS+=-I$(abspath $(ZDIR))
+	HTS_LDFLAGS+=-L$(abspath $(ZDIR))
 	ZLIB=$(ZDIR)/libz.a
 else
 	LDLIBS+=-lz
@@ -87,7 +105,10 @@ ifeq ($(hts_dyn),)
 	HTSLIB=$(HTSDIR)/libhts.a
 else
 	LDLIBS+=-lhts
+	DEFLATELIB=
 endif
+
+HTSOPS+=CPPFLAGS="$(HTS_CPPFLAGS)" LDFLAGS="$(HTS_LDFLAGS)"
 
 libz/libz.a:
 	(cd $(ZDIR) && ./configure --prefix=./ --static)
@@ -95,7 +116,17 @@ libz/libz.a:
 
 libz: libz/libz.a
 
-libhts/libhts.a: 
+DEFLSRC := $(wildcard $(DEFLDIR)/lib/*.c $(DEFLDIR)/lib/*/cpu_features.c)
+
+$(DEFLDIR)/lib/%.o: $(DEFLDIR)/lib/%.c
+	$(CC) -O2 -I$(DEFLDIR) -c $< -o $@
+
+$(DEFLDIR)/libdeflate.a: $(DEFLSRC:.c=.o)
+	$(AR) rcs $@ $^
+
+libdeflate: $(DEFLDIR)/libdeflate.a
+
+libhts/libhts.a: $(DEFLATELIB)
 	(cd $(HTSDIR) && ./configure $(HTSOPS))
 	$(MAKE) -C $(HTSDIR) lib-static
 
@@ -107,16 +138,19 @@ clean/libz:
 clean/libhts:
 	$(MAKE) -C $(HTSDIR) clean
 
+clean/libdeflate:
+	-rm -f $(DEFLDIR)/lib/*.o $(DEFLDIR)/lib/*/*.o $(DEFLDIR)/libdeflate.a
+
 clean/quaqc:
 	-rm -f ./src/*.o ./src/*.d
 	-rm -f ./quaqc
 
-clean: clean/libz clean/libhts clean/quaqc
+clean: clean/libz clean/libdeflate clean/libhts clean/quaqc
 
 mostlyclean/quaqc:
 	-rm -f ./src/*.o ./src/*.d
 
-mostlyclean: clean/libz clean/libhts mostlyclean/quaqc
+mostlyclean: clean/libz clean/libdeflate clean/libhts mostlyclean/quaqc
 
 # -MMD -MP track header dependencies (kept out of CFLAGS so overrides keep them).
 src/%.o: src/%.c
@@ -126,8 +160,8 @@ objects := $(patsubst %.c,%.o,$(wildcard src/*.c))
 
 -include $(objects:.o=.d)
 
-quaqc: $(objects)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(objects) -o $@ $(HTSLIB) $(ZLIB) $(LDLIBS) 
+quaqc: $(objects) $(DEFLATELIB)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(objects) -o $@ $(HTSLIB) $(DEFLATELIB) $(ZLIB) $(LDLIBS)
 
 test: quaqc
 	(cd $(TESTDIR) && bash test.sh)

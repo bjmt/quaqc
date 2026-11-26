@@ -40,6 +40,14 @@ CHANGES IN DEVELOPMENT VERSION
   array, and lines are formatted without printf (roughly 2.5x faster for a
   25 M read sample with -j 8).
 
+* quaqc now comes with a copy of libdeflate (1.26), which the prepackaged
+  HTSlib uses for BAM decompression. It is built as a static library, so the
+  binary stays self-contained, and it roughly halves single-threaded runtimes
+  (8.8 to 4.3 seconds for the 25 M read sample with -j 1). Outputs are
+  unchanged. Use no_deflate=1 to build without it, or deflate_dyn=1 to link a
+  system-wide shared libdeflate instead (see INSTALL); builds against a
+  system-wide HTSlib (hts_dyn=1, as for Bioconda) are unaffected.
+
 * Editing a header file now rebuilds every object that includes it (the
   Makefile previously only tracked the .c files, which could silently leave
   stale objects behind).
