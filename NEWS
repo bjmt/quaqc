@@ -1,65 +1,81 @@
 CHANGES IN DEVELOPMENT VERSION
 ------------------------------
 
+* quaqc is now considerably faster overall. For a single Arabidopsis ATAC-seq
+  sample of 25 M reads with -j 8, a QC run takes 1.8 seconds instead of 10.8,
+  writing a filtered BAM, bedGraph and BED as well takes 14 seconds instead of
+  95, and --call-peaks takes 7 seconds instead of 73 (the individual changes
+  are listed below).
+
 * Threads requested with --threads beyond the number of samples are no longer
   ignored; they now form a shared htslib thread pool for BGZF decompression of
   the input BAMs and compression of all outputs (--keep, --bedGraph, --bed,
-  --call-peaks). A single Arabidopsis ATAC-seq BAM (~7 M reads) now takes about
-  1.0 seconds with -j 4 instead of 3.2 seconds, and runs writing every output
-  type drop from about 29 to 12 seconds. Results are unchanged.
+  --call-peaks). This means even a single sample benefits from -j, e.g. a 7 M
+  read sample takes about 1.0 seconds with -j 4 instead of 3.2. Results are
+  unchanged.
 
-* Much faster --call-peaks with far less memory: for a 25 M read sample with
-  -j 8, about 60 to 7 seconds and 1.3 GB to 0.47 GB. Peak emission no longer
+* Much faster --call-peaks, with far less memory: for the 25 M read sample
+  above, about 73 to 7 seconds and 1.3 GB to 0.47 GB. Peak emission no longer
   scans every segment of the chromosome for each peak, Poisson scores are
-  cached, and peaks are written as they are found instead of keeping every
-  scored segment in memory. The QC pass now keeps one insertion site per
-  passing nuclear read (4 bytes each) so the BAM is not read again; with
-  --low-mem it is re-read instead (twice, one chromosome at a time).
+  cached, and peaks are written as they are found rather than keeping every
+  scored segment in memory. The QC pass also now keeps one insertion site per
+  passing nuclear read (4 bytes each), so the BAM is not read a second time
+  (with --low-mem it is instead re-read, twice, one chromosome at a time).
 
-* Peak q-values now give tied p-values a single q-value, ranking each distinct
-  p-value at 1 + the base pairs scored above it, as MACS3 does. Previously the
-  result for tied p-values depended on how qsort() ordered them, which can
-  differ between platforms. On two Arabidopsis ATAC-seq samples the called
-  peaks are identical, and q-values move by at most 0.0023.
+* Tied p-values now get a single q-value during peak calling, with each
+  distinct p-value ranked at 1 + the base pairs scored above it (as MACS3
+  does). Previously the q-value of tied p-values depended on how qsort()
+  happened to order them, which can differ between platforms. On two
+  Arabidopsis ATAC-seq samples the called peaks are identical, and q-values
+  move by at most 0.0023.
+
+* Faster read processing in the QC pass itself. GC content is now counted 16
+  bases at a time, read depth is tracked with a difference array instead of
+  per base (together roughly 1.8 to 0.55 seconds for 25 M reads), BED
+  intervals for -t/-b/--peaks/--tss/--quant are looked up once per chromosome
+  rather than for every read, and a redundant read group lookup (which scanned
+  every read's aux tags even without --target-rg) has been removed.
+
+* Faster --bedGraph and --bed output: the bedGraph is built from a difference
+  array, and lines are formatted without printf (roughly 2.5x faster for a
+  25 M read sample with -j 8).
+
+* Editing a header file now rebuilds every object that includes it (the
+  Makefile previously only tracked the .c files, which could silently leave
+  stale objects behind).
 
 * Fixed CIGAR handling in the read depth and GC content calculations. Depth
   advanced its reference offset on soft clips and insertions, shifting those
   reads' coverage to the right (partly past the read end, where it could go
   uncounted), and GC advanced its sequence offset on deletions and skips,
   reading past the end of the sequence. Only reads with such CIGAR operations
-  were affected (about 1% in typical ATAC-seq data), so reported values change
+  are affected (about 1% in typical ATAC-seq data), so reported values change
   very slightly.
 
 * Fixed missed overlaps with --target-list, --blacklist and --peaks (without
   --quant) when the BED file had overlapping or touching intervals. These are
   merged on input, but the lookup index was not rebuilt afterwards, so some
-  reads were not recognised as overlapping an interval: e.g. ~3.6% of
-  blacklisted reads went undetected in one test. This affected the visible
-  and passing read counts with -t/-b and FRiP with --peaks.
+  reads were not recognized as overlapping an interval (~3.6% of blacklisted
+  reads went undetected in one test). This affected the visible and passing
+  read counts with -t/-b, and FRiP with --peaks.
 
 * BED interval lookups no longer read past the end of their bin index when a
   chromosome has more intervals than 8 kb bins. Besides being out of bounds,
-  this made lookups scan from arbitrary offsets: a run with a dense blacklist
-  drops from ~2.6 to ~0.7 seconds.
-
-* Fixed a crash when --quant was given as its short form, -Q.
+  this made lookups scan from arbitrary offsets (a run with a dense blacklist
+  drops from ~2.6 to ~0.7 seconds).
 
 * Fixed --quant adding every passing read on a nuclear sequence with no peaks
   in the --peaks file (e.g. unplaced contigs or scaffolds) to the count of the
-  first peak in the file. Other peaks were not affected.
+  first peak in the file. Other peaks were not affected, but earlier quant
+  tables made with such genomes will have an inflated first row.
 
 * Fixed spurious "ghost" intervals in --bedGraph output. Whenever two reads
   were further apart than the bedGraph buffer (512 bp by default), stale
   copies of earlier coverage were written into the gap between them. These
-  were about 0.6% of the lines for a typical Arabidopsis ATAC-seq sample, and
-  always fell in regions with no actual coverage.
+  made up about 0.6% of the lines for a typical Arabidopsis ATAC-seq sample,
+  and always fell in regions with no actual coverage.
 
-* Faster --bedGraph and --bed output: the bedGraph is built from a difference
-  array and lines are formatted without printf (roughly 2.5x faster for a
-  25 M read sample with -j 8).
-
-* Removed a redundant read group lookup that scanned every read's aux tags
-  even when --target-rg was not set.
+* Fixed a crash when --quant was given in its short form, -Q.
 
 CHANGES IN VERSION 1.7 (2026-09-08)
 -----------------------------------
