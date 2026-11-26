@@ -123,7 +123,7 @@ static void get_time(time_t time, char *str) {
   strftime(str, 128, "%F %T %Z", curr_time_struct);
 }
 
-// Shared BGZF thread pool (see params_t.io_threads) ----------------------------
+// Shared BGZF thread pool ----------------------------------------------------
 
 static void attach_pool_bgzf(BGZF *fp, const params_t *params) {
   if (fp != NULL && params->tpool.pool != NULL &&

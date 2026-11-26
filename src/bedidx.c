@@ -218,18 +218,13 @@ void bed_resize(void *_h, const hts_pos_t up, const hts_pos_t down) {
     bed_index(_h);
 }
 
-// Index of the first interval that could overlap a range starting at beg.
-// Returns p->n when beg lies past the last indexed bin, since no interval can
-// reach that far. (The htslib original compared the bin against p->n, the
-// number of intervals, rather than the length of idx, and could read past
-// the end of idx when a chromosome had more intervals than bins.)
+// First interval that could overlap a range starting at beg (p->n if none).
 static int bed_minoff(const bed_reglist_t *p, hts_pos_t beg) {
     if (!p || !p->idx || p->n == 0) return 0;
     const hts_pos_t bin = beg >> LIDX_SHIFT;
     if (bin >= p->l) return p->n;
     if (p->idx[bin] >= 0) return p->idx[bin];
-    // No interval touches this bin; start from the last bin before it that
-    // has one, which is conservative but correct.
+    // Empty bin: start from the nearest earlier non-empty one.
     for (hts_pos_t i = bin - 1; i >= 0; --i)
         if (p->idx[i] >= 0)
             return p->idx[i];
@@ -279,11 +274,8 @@ static int bed_overlap_within_core(const bed_reglist_t *p, hts_pos_t beg, hts_po
     return 0;
 }
 
-// Per-chromosome handles: resolve a chromosome's interval list once with
-// bed_chr() and query it per read with the bed_chr_* functions, instead of
-// hashing the chromosome name on every lookup. bed_chr() returns NULL only
-// when the BED itself is NULL; a chromosome with no intervals gets an empty
-// list, for which every query reports no overlap.
+// Per-chromosome handles for the bed_chr_* queries. NULL only when the BED is
+// NULL; a chromosome without intervals gets an empty list.
 
 static const bed_reglist_t bed_empty_reglist = { 0, 0, NULL, NULL, 0, 0 };
 
@@ -342,8 +334,7 @@ int bed_n_in_chr(void *_h, const char *chr) {
 
 int64_t bed_overlap_ret_idx(const void *_h, const char *chr, hts_pos_t beg, hts_pos_t end)
 {
-    // -1, not 0: index 0 is a real peak, and returning it for a chromosome
-    // without peaks used to add those reads to the first peak's --quant count.
+    // -1, not 0: index 0 is a real peak.
     return bed_chr_overlap_ret_idx(bed_chr(_h, chr), beg, end);
 }
 
@@ -463,9 +454,7 @@ void bed_unify(void *reg_hash) {
         }
     }
 
-    // Merging moved intervals to lower indices, so the bin index built by
-    // bed_read() now points past the intervals it should; rebuild it. (The
-    // list is still sorted, so this does not reorder anything.)
+    // Merging shifted interval indices, so rebuild the bin index.
     bed_index(reg_hash);
 }
 

@@ -293,8 +293,7 @@ static inline hts_pos_t ev_lloc_end(const hts_pos_t c, const hts_pos_t hL, const
 
 // --- insertion sites from Pass A -------------------------------------------------
 
-// Stored as 32-bit positions; longer chromosomes are not stored (n_targets
-// entries with cuts == NULL and stored == false) and get re-read instead.
+// 32-bit positions; longer chromosomes are not stored and get re-read.
 struct peak_cuts_t {
   int n_targets;
   uint32_t **cuts;

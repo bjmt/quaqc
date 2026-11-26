@@ -72,14 +72,11 @@ static inline int bgzf_putc(BGZF *fp, int c) {
   return bgzf_write(fp, &ch, 1) < 0 ? -1 : 1;
 }
 
-// Hand-rolled formatting for the per-read and per-position output lines,
-// which are written often enough that vsnprintf shows up in profiles. Build a
-// line in a caller-owned buffer with these, then write it with one bgzf_write.
-// BGZF_LINE_MAX bounds the fixed-width parts of a line; callers fall back to
-// bgzf_printf when a long chromosome or read name would not fit.
+// printf-free line formatting for hot output paths. Callers fall back to
+// bgzf_printf when names would not fit in BGZF_LINE_MAX.
 
 #define BGZF_LINE_MAX  1024
-#define BGZF_LINE_FIXED  96  // Room for up to four integers plus separators.
+#define BGZF_LINE_FIXED  96  // Up to four integers plus separators.
 
 static inline char *bgzf_fmt_str(char *p, const char *s, const size_t n) {
   memcpy(p, s, n);

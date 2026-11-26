@@ -29,11 +29,9 @@
 #define INIT_HIST_SIZE            64
 #define BEDGRAPH_MAX_READ_SIZE   300
 
-// A ring buffer over a window of positions [beg, beg + size). For read depths
-// and bedGraphs it holds a difference array: each covered block [s, e) adds +1
-// at s and -1 at e, and the actual depth is the running sum, carried in run
-// as the window is flushed. That makes adding a read O(CIGAR ops) instead of
-// O(read length). For BED insertions it holds plain per-position counts.
+// Ring buffer over positions [beg, beg + size). For depths and bedGraphs it is
+// a difference array (+1 at block start, -1 at end; run is the running sum);
+// for BED insertions it holds plain counts.
 typedef struct depths_t {
   hts_pos_t beg, end;
   int64_t size;
@@ -107,9 +105,7 @@ static inline void grow_depths(depths_t *d, const int64_t size) {
   d->hist = hist;
 }
 
-// Move the depths of positions [d->beg, upto) into the histogram and advance
-// the window to upto. Every -1 sits at or before d->end, so the running depth
-// is back to zero past d->end and the rest of a gap is counted in one step.
+// Add depths of [d->beg, upto) to the histogram; past d->end depth is 0.
 static inline void flush_depths(depths_t *d, const hts_pos_t upto, int64_t *hist, const int depths_max) {
   const int64_t mask = d->size - 1;
   const hts_pos_t lim = min(upto, d->end + 1);
@@ -128,7 +124,7 @@ static inline void flush_depths(depths_t *d, const hts_pos_t upto, int64_t *hist
 
 void purge_and_reset_depths(void *depths, int64_t *hist, const int depths_max) {
   depths_t *d = (depths_t *) depths;
-  // Positions [beg, end) are counted; the -1 left at end itself is dropped.
+  // Count [beg, end) and drop the -1 left at end.
   if (d->end >= 0) {
     if (d->end > d->beg) flush_depths(d, d->end, hist, depths_max);
     d->hist[d->end & (d->size - 1)] = 0;
@@ -141,10 +137,7 @@ void purge_and_reset_depths(void *depths, int64_t *hist, const int depths_max) {
 #endif
 }
 
-// Write the bedGraph for positions [b->beg, upto) and advance the window to
-// upto. Runs of equal nonzero depth become one line each, but a run is always
-// cut at upto, as the per-position version of this code did, so the output is
-// unchanged. Past b->end every -1 has been applied, so the rest is all zeros.
+// Write [b->beg, upto) as bedGraph runs, always cutting a run at upto.
 static void flush_bedGraph(BGZF *bgfile, depths_t *b, const hts_pos_t upto, const char *chr) {
   const int64_t mask = b->size - 1;
   const hts_pos_t lim = min(upto, b->end + 1);
@@ -202,11 +195,10 @@ void add_read_to_bedGraph(BGZF *bgfile, void *bedGraph, const hts_pos_t qbeg0, h
     b->end = qend;
   }
   if (qbeg0 > b->beg) flush_bedGraph(bgfile, b, qbeg0, chr);
-  // Coverage never starts before the flushed window; this only matters for
-  // reads shorter than the Tn5 shifts, where it used to wrap the ring buffer.
+  // Only reads shorter than the Tn5 shifts can start before the window.
   if (qbeg < b->beg) qbeg = b->beg;
   if (qend <= qbeg) return;
-  // The -1 lands on qend, so the window must hold [b->beg, qend].
+  // The window must hold [b->beg, qend].
   if (qend - b->beg >= b->size) grow_depths(b, qend - b->beg + 1);
   if (qend > b->end) b->end = qend;
   b->hist[qbeg & (b->size - 1)]++;
@@ -240,8 +232,7 @@ void add_read_to_depths(const bam1_t *aln, const hts_pos_t qend, void *depths, i
   const uint32_t *cigar = bam_get_cigar(aln);
   depths_t *d = (depths_t *) depths;
   if (beg > d->beg) flush_depths(d, beg, hist, depths_max);
-  // The -1 for the last block lands on qend, so the window must hold qlen
-  // positions starting at beg.
+  // The window must hold [beg, qend].
   if (qlen > d->size) grow_depths(d, qlen);
   if (qend > d->end) d->end = qend;
   static const int query[16] = {
@@ -249,8 +240,7 @@ void add_read_to_depths(const bam1_t *aln, const hts_pos_t qend, void *depths, i
     1,0,0,0, 0,0,0,1, 1,0,0,0, 0,0,0,0
   };
   const int64_t mask = d->size - 1;
-  // r is the offset from the alignment start on the reference, so it only
-  // advances on ops that consume reference bases (M, D, N, =, X).
+  // r only advances on reference-consuming ops.
   for (int k = 0, r = 0, b, op; k < aln->core.n_cigar; k++) {
     op = bam_cigar_op(cigar[k]);
     b = bam_cigar_oplen(cigar[k]);

@@ -35,8 +35,8 @@ void peak_cuts_destroy(peak_cuts_t *pc);
 //
 // Called from quaqc_run() after the main QC pass (Pass A), with the BAM still
 // open + indexed and the per-sequence stats list / nuclear aggregates already
-// finalized in results. Takes each nuclear chromosome's insertion sites from
-// pc (or, when pc is NULL or lacks one, re-reads it from the BAM), builds a
+// finalized in results. Takes insertion sites from pc (re-reading the BAM for
+// chromosomes it lacks, or all of them when pc is NULL), builds a
 // Tn5-insertion pileup, computes Poisson p-values against a local lambda,
 // applies a genome-wide Benjamini-Hochberg q-value, and writes
 // <sample>.narrowPeak.gz (and, if params->peaks_qscore, a -log10(q) bedGraph).

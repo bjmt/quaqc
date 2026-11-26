@@ -1006,9 +1006,6 @@ test_flen_percentiles() {
 }
 
 # --- Regression: CIGAR offsets in the depth and GC loops ---
-# Depth used to advance its reference offset on S/I ops too, so a soft-clipped
-# read's depth was shifted right past its end and partly never counted. GC used
-# to advance its sequence offset on D/N ops too, reading past the end of SEQ.
 
 test_depth_soft_clip() {
   local d="$1"
@@ -1026,8 +1023,7 @@ test_depth_soft_clip() {
 
 test_gc_with_deletion() {
   local d="$1"
-  # 10M5D10M with SEQ = 10 G + 10 A: exactly 50% GC. Real qualities matter
-  # here, since the old code read them as bases once it ran off the end of SEQ.
+  # 10M5D10M, 10 G + 10 A: 50% GC. Real QUAL, as the old bug read it as SEQ.
   {
     chr_header chr1 1000
     printf 'r1\t0\tchr1\t101\t60\t10M5D10M\t*\t0\t0\t%s\t%s\n' \
@@ -1038,14 +1034,11 @@ test_gc_with_deletion() {
   local gc="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['gc']"
   local dep="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['depth']"
   assert_eq "gc pct_average" "$(jq_get "$d/out.json" "${gc}['pct_average']")" "50.0" || return 1
-  # The 5bp deletion is not counted as depth: 20 covered bases → 2% coverage.
+  # Deletions are not depth: 20 covered bases → 2% coverage.
   assert_eq "genome_cov" "$(jq_get "$d/out.json" "${dep}['genome_cov']")" "0.02"
 }
 
-# --- Regression: bedGraph ghost coverage across long gaps ---
-# The bedGraph ring buffer used to be printed before being cleared, so a gap
-# between reads longer than the buffer (512bp by default) printed stale copies
-# of earlier coverage. Two reads 3kb apart must give exactly two intervals.
+# --- Regression: bedGraph ghost copies in gaps longer than its buffer ---
 test_bedgraph_no_ghosts() {
   local d="$1"
   local seq; seq=$(python3 -c "print('ACGT'*12+'AC', end='')")
@@ -1093,8 +1086,6 @@ test_quant_short_flag() {
 }
 
 # --- Regression: stale BED bin index after merging overlapping intervals ---
-# bed_unify() merged intervals without rebuilding the bin index, so lookups
-# could start past the interval they needed and miss blacklisted reads.
 test_blacklist_merged_intervals() {
   local d="$1"
   local seq; seq=$(python3 -c "print('ACGT'*12+'AC', end='')")
@@ -1103,8 +1094,7 @@ test_blacklist_merged_intervals() {
     printf 'r1\t0\tchr1\t50201\t60\t50M\t*\t0\t0\t%s\t*\n' "$seq"
     printf 'r2\t0\tchr1\t150001\t60\t50M\t*\t0\t0\t%s\t*\n' "$seq"
   } | make_bam "$d/bl.bam"
-  # 600 copies of one interval (merged into one), then 300 spaced intervals
-  # from 10kb to 100kb; r1 overlaps the one at 50200-50250, r2 overlaps none.
+  # 600 identical intervals (merged to one), then 300 spaced ones; only r1 overlaps.
   python3 -c "
 for _ in range(600): print('chr1\t100\t200')
 for k in range(300): print('chr1\t%d\t%d' % (10000 + 300 * k, 10050 + 300 * k))

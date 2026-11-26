@@ -64,8 +64,7 @@ static inline hts_pos_t actual_size(const char *seq, const hts_pos_t size, const
   }
 }
 
-// tlist_c and blist_c are per-chromosome handles from bed_chr(), which are
-// NULL only when -t/-b were not given.
+// tlist_c/blist_c come from bed_chr(); NULL means -t/-b was not given.
 static inline bool whitelisted(const void *tlist_c, const bam1_t *aln, const hts_pos_t qend) {
   return tlist_c == NULL || bed_chr_overlap_within(tlist_c, aln->core.pos, qend);
 }
@@ -163,10 +162,8 @@ static hts_pos_t bases_covered(const bam1_t *b) {
   return l;
 }
 
-// GC/AT counting over BAM's 4-bit packed sequence. In seq_nt16 coding A=1,
-// C=2, G=4 and T=8; every other code (N and IUPAC ambiguity codes) counts as
-// neither. Counts are packed into one 64-bit value, GC in the low 32 bits and
-// AT in the high 32 bits, so a whole byte (two bases) is one lookup and one add.
+// GC/AT counts over packed nt16 bases (A=1, C=2, G=4, T=8; other codes count
+// as neither), packed as GC in the low 32 bits and AT in the high 32 bits.
 #define NT_GC(n) ((uint64_t) ((n) == 2 || (n) == 4))
 #define NT_AT(n) ((uint64_t) ((n) == 1 || (n) == 8))
 #define NT_GCAT(n) (NT_GC(n) | (NT_AT(n) << 32))
@@ -183,8 +180,7 @@ static const uint64_t gcat_byte[256] = {
   GCAT_R64(0), GCAT_R64(64), GCAT_R64(128), GCAT_R64(192)
 };
 
-// Packed GC/AT counts for query positions [beg, end). Even positions sit in
-// the high nibble of a byte and odd ones in the low nibble.
+// Packed GC/AT counts for query positions [beg, end).
 static inline uint64_t gcat_range(const uint8_t *seq, int beg, const int end) {
   uint64_t acc = 0;
   if (beg >= end) return 0;
@@ -195,10 +191,8 @@ static inline uint64_t gcat_range(const uint8_t *seq, int beg, const int end) {
   const uint8_t *p = seq + (beg >> 1);
   const int nbytes = (end - beg) >> 1;
   int i = 0;
-  // 16 bases per 64-bit word. With xk holding bit k of every nibble, a base is
-  // C (2) or G (4) when exactly one of bits 1 and 2 is set and neither bit 0
-  // nor bit 3 is, and A (1) or T (8) likewise with the roles swapped. Base
-  // order within the word does not matter for a count, so endianness doesn't.
+  // 16 bases per word: xk is bit k of each nibble; C/G set only bit 1 or 2,
+  // A/T only bit 0 or 3. Order doesn't matter for a count, nor endianness.
   uint64_t gc_n = 0, at_n = 0;
   for (; i + 8 <= nbytes; i += 8) {
     uint64_t w;
@@ -223,8 +217,7 @@ static void read_gc(const bam1_t *aln, int *at, int *gc) {
     1,1,0,0, 0,0,0,1, 1,0,0,0, 0,0,0,0
   };
   uint64_t acc = 0;
-  // q is the offset into the stored sequence, so it only advances on ops that
-  // consume query bases (M, I, S, =, X).
+  // q only advances on query-consuming ops.
   for (int k = 0, q = 0, b, op; k < aln->core.n_cigar; k++) {
     op = bam_cigar_op(cigar[k]);
     b = bam_cigar_oplen(cigar[k]);
@@ -260,8 +253,7 @@ static void calc_flag_stats(const bam1_t *aln, stats_t *stats) {
   stats->mated_n    += (aln->core.flag & (BAM_FPAIRED|BAM_FPROPER_PAIR)) == (BAM_FPAIRED|BAM_FPROPER_PAIR);
 }
 
-// One --bed line per read: "chr\tbeg\tend\tname\tmapq\tstrand", where paired
-// reads get a /1 or /2 suffix on the name.
+// One --bed line per read; paired reads get a /1 or /2 name suffix.
 static int write_bed6(BGZF *bed_f, const char *chr, const bam1_t *aln,
     const hts_pos_t beg, const hts_pos_t end) {
   const char *qname = bam_get_qname(aln);
@@ -756,8 +748,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
             break;
         }
       }
-      // Resolve each BED's interval list for this chromosome once, rather
-      // than hashing the chromosome name for every lookup of every read.
+      // Resolve BED interval lists once per chromosome.
       const void *tlist_c = bed_chr(params->tlist, hdr->target_name[i]);
       const void *blist_c = bed_chr(params->blist, hdr->target_name[i]);
       const void *peaks_c = bed_chr(params->peaks, hdr->target_name[i]);
@@ -848,7 +839,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
               }
               results->nucl_shared->mapqs[aln->core.qual]++;
               if ((at + gc + n) > 0) {
-                // Integer form of lround(100 * gc / total), i.e. round half up.
+                // Same as lround(100.0 * gc / total).
                 const int64_t gc_t = (int64_t) at + gc + n;
                 results->nucl_shared->read_gc[(200 * (int64_t) gc + gc_t) / (2 * gc_t)]++;
               }

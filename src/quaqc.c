@@ -1671,8 +1671,7 @@ static int quaqc_main(int argc, char *argv[]) {
   }
   free(tind);
 
-  // Every file attached to the pool has been closed by now (quaqc_run and the
-  // thread handler close their own), so the pool can safely go away.
+  // All files using the pool are closed by now.
   if (params->tpool.pool != NULL) {
     hts_tpool_destroy(params->tpool.pool);
     params->tpool.pool = NULL;

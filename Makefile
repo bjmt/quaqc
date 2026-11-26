@@ -118,10 +118,7 @@ mostlyclean/quaqc:
 
 mostlyclean: clean/libz clean/libhts mostlyclean/quaqc
 
-# -MMD -MP write a src/*.d file next to each object listing the headers it
-# includes, so editing a header (e.g. a struct in quaqc.h) rebuilds every
-# object that uses it. They live in the rule rather than CFLAGS so that they
-# still apply when CFLAGS is overridden on the command line.
+# -MMD -MP track header dependencies (kept out of CFLAGS so overrides keep them).
 src/%.o: src/%.c
 	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
 
