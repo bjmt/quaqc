@@ -16,6 +16,16 @@ CHANGES IN DEVELOPMENT VERSION
   were affected (about 1% in typical ATAC-seq data), so reported values change
   very slightly.
 
+* Fixed spurious "ghost" intervals in --bedGraph output. Whenever two reads
+  were further apart than the bedGraph buffer (512 bp by default), stale
+  copies of earlier coverage were written into the gap between them. These
+  were about 0.6% of the lines for a typical Arabidopsis ATAC-seq sample, and
+  always fell in regions with no actual coverage.
+
+* Faster --bedGraph and --bed output: the bedGraph is built from a difference
+  array and lines are formatted without printf (roughly 2.5x faster for a
+  25 M read sample with -j 8).
+
 * Removed a redundant read group lookup that scanned every read's aux tags
   even when --target-rg was not set.
 

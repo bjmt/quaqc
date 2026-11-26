@@ -258,6 +258,33 @@ static void calc_flag_stats(const bam1_t *aln, stats_t *stats) {
   stats->mated_n    += (aln->core.flag & (BAM_FPAIRED|BAM_FPROPER_PAIR)) == (BAM_FPAIRED|BAM_FPROPER_PAIR);
 }
 
+// One --bed line per read: "chr\tbeg\tend\tname\tmapq\tstrand", where paired
+// reads get a /1 or /2 suffix on the name.
+static int write_bed6(BGZF *bed_f, const char *chr, const bam1_t *aln,
+    const hts_pos_t beg, const hts_pos_t end) {
+  const char *qname = bam_get_qname(aln);
+  const size_t chr_len = strlen(chr), qname_len = strlen(qname);
+  const bool paired = (aln->core.flag & BAM_FPAIRED) != 0;
+  const char mate = is_frag_r1(aln) ? '1' : '2';
+  const char strand = is_pos_strand(aln) ? '+' : '-';
+  if (chr_len + qname_len + BGZF_LINE_FIXED > BGZF_LINE_MAX) {
+    if (paired) {
+      return bgzf_printf(bed_f, "%s\t%" PRId64 "\t%" PRId64 "\t%s/%c\t%d\t%c\n", chr, (int64_t) beg, (int64_t) end, qname, mate, aln->core.qual, strand);
+    }
+    return bgzf_printf(bed_f, "%s\t%" PRId64 "\t%" PRId64 "\t%s\t%d\t%c\n", chr, (int64_t) beg, (int64_t) end, qname, aln->core.qual, strand);
+  }
+  char buf[BGZF_LINE_MAX], *p = buf;
+  p = bgzf_fmt_str(p, chr, chr_len); *p++ = '\t';
+  p = bgzf_fmt_i64(p, beg); *p++ = '\t';
+  p = bgzf_fmt_i64(p, end); *p++ = '\t';
+  p = bgzf_fmt_str(p, qname, qname_len);
+  if (paired) { *p++ = '/'; *p++ = mate; }
+  *p++ = '\t';
+  p = bgzf_fmt_i64(p, aln->core.qual); *p++ = '\t';
+  *p++ = strand; *p++ = '\n';
+  return bgzf_write(bed_f, buf, (size_t) (p - buf)) < 0 ? -1 : 0;
+}
+
 // stats_t handling ----------------------------------------------------------------------
 
 static stats_t *init_stats(const int i, const bam_hdr_t *hdr, const params_t *params) {
@@ -852,11 +879,7 @@ void quaqc_run(htsFile *bam, results_t *results, const params_t *params, quant_t
                   } else {
                     bed_qend = max(0, bed_qend - bed_tn5_rev);
                   }
-                  if ((aln->core.flag & BAM_FPAIRED) != 0) {
-                    bgzf_printf(bed_f, "%s\t%lld\t%lld\t%s/%c\t%d\t%c\n", hdr->target_name[i], bed_qbeg, bed_qend, bam_get_qname(aln), is_frag_r1(aln) ? '1' : '2', aln->core.qual, is_pos_strand(aln) ? '+' : '-');
-                  } else {
-                    bgzf_printf(bed_f, "%s\t%lld\t%lld\t%s\t%d\t%c\n", hdr->target_name[i], bed_qbeg, bed_qend, bam_get_qname(aln), aln->core.qual, is_pos_strand(aln) ? '+' : '-');
-                  }
+                  write_bed6(bed_f, hdr->target_name[i], aln, bed_qbeg, bed_qend);
                 }
               }
               if (filt_bam != NULL && sam_write1(filt_bam, hdr, aln) == -1) {

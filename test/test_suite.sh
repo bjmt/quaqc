@@ -1042,6 +1042,25 @@ test_gc_with_deletion() {
   assert_eq "genome_cov" "$(jq_get "$d/out.json" "${dep}['genome_cov']")" "0.02"
 }
 
+# --- Regression: bedGraph ghost coverage across long gaps ---
+# The bedGraph ring buffer used to be printed before being cleared, so a gap
+# between reads longer than the buffer (512bp by default) printed stale copies
+# of earlier coverage. Two reads 3kb apart must give exactly two intervals.
+test_bedgraph_no_ghosts() {
+  local d="$1"
+  local seq; seq=$(python3 -c "print('ACGT'*12+'AC', end='')")
+  {
+    chr_header chr1 10000
+    printf 'r1\t0\tchr1\t1001\t60\t50M\t*\t0\t0\t%s\t*\n' "$seq"
+    printf 'r2\t0\tchr1\t4001\t60\t50M\t*\t0\t0\t%s\t*\n' "$seq"
+  } | make_bam "$d/g.bam"
+  "$QUAQC" -0 --bedGraph --bedGraph-dir "$d" "$d/g.bam" >/dev/null
+  assert_file_exists "$d/g.bedGraph.gz" || return 1
+  assert_eq "bedGraph lines" "$(gzip -dc "$d/g.bedGraph.gz" | wc -l | tr -d ' ')" "2" || return 1
+  assert_eq "bedGraph" "$(gzip -dc "$d/g.bedGraph.gz" | tr '\t\n' ' ;')" \
+    "chr1 950 1050 1;chr1 3950 4050 1;"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1163,6 +1182,7 @@ for t in \
   unfiltered_secondary_counts \
   depth_soft_clip \
   gc_with_deletion \
+  bedgraph_no_ghosts \
 ; do
   run_test "$t"
 done

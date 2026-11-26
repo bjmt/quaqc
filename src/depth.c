@@ -141,58 +141,76 @@ void purge_and_reset_depths(void *depths, int64_t *hist, const int depths_max) {
 #endif
 }
 
-void purge_and_reset_bedGraph(BGZF *bgfile, void *bedGraph, const char *chr) {
-  depths_t *b = (depths_t *) bedGraph;
-  for (int64_t i = b->beg; i < b->end; i++) {
-    if (b->hist[i & (b->size - 1)] != 0) {
-      bgzf_printf(bgfile, "%s\t%lld", chr, i);
-      while (i + 1 < b->end && b->hist[i & (b->size - 1)] == b->hist[(i + 1) & (b->size - 1)]) i++;
-      bgzf_printf(bgfile, "\t%lld\t%lld\n", i + 1, b->hist[i & (b->size - 1)]);
+// Write the bedGraph for positions [b->beg, upto) and advance the window to
+// upto. Runs of equal nonzero depth become one line each, but a run is always
+// cut at upto, as the per-position version of this code did, so the output is
+// unchanged. Past b->end every -1 has been applied, so the rest is all zeros.
+static void flush_bedGraph(BGZF *bgfile, depths_t *b, const hts_pos_t upto, const char *chr) {
+  const int64_t mask = b->size - 1;
+  const hts_pos_t lim = min(upto, b->end + 1);
+  const size_t chr_len = strlen(chr);
+  int64_t run = b->run, seg_val = run;
+  hts_pos_t seg_beg = b->beg, i = b->beg;
+  for (int64_t j; i < lim; i++) {
+    j = i & mask;
+    if (b->hist[j] != 0) {
+      if (i > seg_beg && seg_val != 0) {
+        bgzf_write_bedgraph(bgfile, chr, chr_len, seg_beg, i, seg_val);
+      }
+      run += b->hist[j];
+      b->hist[j] = 0;
+      seg_beg = i;
+      seg_val = run;
     }
   }
+  if (lim > seg_beg && seg_val != 0) {
+    bgzf_write_bedgraph(bgfile, chr, chr_len, seg_beg, lim, seg_val);
+  }
+  b->run = run;
+  b->beg = upto;
+}
+
+void purge_and_reset_bedGraph(BGZF *bgfile, void *bedGraph, const char *chr) {
+  depths_t *b = (depths_t *) bedGraph;
+  if (b->end > b->beg) flush_bedGraph(bgfile, b, b->end, chr);
   for (int64_t i = 0; i < b->size; i++) {
     b->hist[i] = 0;
   }
+  b->run = 0;
   b->beg = 0;
   b->end = -1;
 }
 
 void purge_and_reset_bed(BGZF *bedfile, void *bed, const char *chr) {
   depths_t *b = (depths_t *) bed;
-  for (int64_t i = b->beg; i < b->end; i++) {
-    while (b->hist[i & (b->size - 1)] != 0) {
-      bgzf_printf(bedfile, "%s\t%lld\t%lld\n", chr, i, i + 1);
-      b->hist[i & (b->size - 1)]--;
+  const size_t chr_len = strlen(chr);
+  for (int64_t j, i = b->beg; i < b->end; i++) {
+    j = i & (b->size - 1);
+    if (b->hist[j] != 0) {
+      bgzf_write_bed3(bedfile, chr, chr_len, i, i + 1, b->hist[j]);
+      b->hist[j] = 0;
     }
   }
   b->beg = 0;
   b->end = -1;
 }
 
-void add_read_to_bedGraph(BGZF *bgfile, void *bedGraph, const hts_pos_t qbeg0, const hts_pos_t qbeg, const hts_pos_t qend, const char *chr) {
+void add_read_to_bedGraph(BGZF *bgfile, void *bedGraph, const hts_pos_t qbeg0, hts_pos_t qbeg, const hts_pos_t qend, const char *chr) {
   depths_t *b = (depths_t *) bedGraph;
   if (b->end == -1) {
     b->beg = qbeg0;
     b->end = qend;
   }
-  if (qend - qbeg0 > b->size) grow_depths(b, qend - qbeg0);
-  if (qbeg0 > b->beg) {
-    for (int64_t i = b->beg; i < qbeg0; i++) {
-      if (b->hist[i & (b->size - 1)] != 0) {
-        bgzf_printf(bgfile, "%s\t%lld", chr, i);
-        while (i + 1 < qbeg0 && b->hist[i & (b->size - 1)] == b->hist[(i + 1) & (b->size - 1)]) i++;
-        bgzf_printf(bgfile, "\t%lld\t%lld\n", i + 1, b->hist[i & (b->size - 1)]);
-      }
-    }
-    for (int64_t i = b->beg; i < qbeg0; i++) {
-      b->hist[i & (b->size - 1)] = 0;
-    }
-    b->beg = qbeg0;
-  }
+  if (qbeg0 > b->beg) flush_bedGraph(bgfile, b, qbeg0, chr);
+  // Coverage never starts before the flushed window; this only matters for
+  // reads shorter than the Tn5 shifts, where it used to wrap the ring buffer.
+  if (qbeg < b->beg) qbeg = b->beg;
+  if (qend <= qbeg) return;
+  // The -1 lands on qend, so the window must hold [b->beg, qend].
+  if (qend - b->beg >= b->size) grow_depths(b, qend - b->beg + 1);
   if (qend > b->end) b->end = qend;
-  for (int64_t i = qbeg; i < qend; i++) {
-    b->hist[i & (b->size - 1)]++;
-  }
+  b->hist[qbeg & (b->size - 1)]++;
+  b->hist[qend & (b->size - 1)]--;
 }
 
 void add_insertion_to_bed(BGZF *bedfile, void *bed, const hts_pos_t qbeg0, const hts_pos_t insertion, const char *chr) {
@@ -203,10 +221,12 @@ void add_insertion_to_bed(BGZF *bedfile, void *bed, const hts_pos_t qbeg0, const
   }
   if (insertion - qbeg0 > b->size) grow_depths(b, insertion - qbeg0);
   if (qbeg0 > b->beg) {
-    for (int64_t i = b->beg; i < qbeg0; i++) {
-      while (b->hist[i & (b->size - 1)] != 0) {
-        bgzf_printf(bedfile, "%s\t%lld\t%lld\n", chr, i, i + 1);
-        b->hist[i & (b->size - 1)]--;
+    const size_t chr_len = strlen(chr);
+    for (int64_t j, i = b->beg; i < qbeg0; i++) {
+      j = i & (b->size - 1);
+      if (b->hist[j] != 0) {
+        bgzf_write_bed3(bedfile, chr, chr_len, i, i + 1, b->hist[j]);
+        b->hist[j] = 0;
       }
     }
     b->beg = qbeg0;
