@@ -166,21 +166,6 @@ static void bed_index(void *_h)
     }
 }
 
-/*
-static void bed_index_without_sort(void *_h)
-{
-    reghash_t *h = (reghash_t*)_h;
-    khint_t k;
-    for (k = 0; k < kh_end(h); ++k) {
-        if (kh_exist(h, k)) {
-            bed_reglist_t *p = &kh_val(h, k);
-            if (p->idx) free(p->idx);
-            p->idx = bed_index_core(p->n, p->a);
-        }
-    }
-}
-*/
-
 static inline void coord_resize(hts_pos_t *s1, hts_pos_t *s2, const hts_pos_t up, const hts_pos_t down, const char s) {
 #if 0
     fprintf(stderr, "bedidx.c: Before: %"PRId64"\t%"PRId64"\t%c\n", *s1, *s2, s);
@@ -382,12 +367,8 @@ int bed_remove_overlaps(void *reg_hash) {
             fprintf(stderr, "beg = %'lld\tend = %'lld\n", p->a[chr_i].beg, p->a[chr_i].end);
         }
 #endif
-        // Overlapping ranges are simply 'hidden' by setting
-        // their coordinates to be the same as the previous
-        // range, thus making it so they are never reached by
-        // bed_overlap_offset(). The other option would be
-        // to delete the overlapping ranges somehow, or simply
-        // rebuild the list...
+        // Hide overlapping ranges by copying the previous range's
+        // coordinates, so bed_overlap_offset() never reaches them.
         for (int chr_i = 0, next; chr_i < p->n - 1; ) {
           next = 1;
           for (int chr_j = chr_i + 1; chr_j < p->n; chr_j++) {
@@ -415,13 +396,7 @@ int bed_remove_overlaps(void *reg_hash) {
     return ranges_are_overlapped;
 }
 
-/** @brief Trim a sorted interval list, inside a region hash table,
- *   by removing completely contained intervals and merging adjacent or
- *   overlapping intervals.
- *  @param reg_hash    the region hash table with interval lists as values
- *
- *  Note: this function trashes the strand info.
- */
+// Merge contained, overlapping and adjacent intervals (drops strand info).
 
 void bed_unify(void *reg_hash) {
 
@@ -478,36 +453,8 @@ hts_pos_t bed_total(void *reg_hash, const char *chr, const hts_pos_t size) {
     return s;
 }
 
-/* "BED" file reader, which actually reads two different formats.
-
-   BED files contain between three and nine fields per line, of which
-   only the first three (reference, start, end) are of interest to us.
-   BED counts positions from base 0, and the end is the base after the
-   region of interest.  While not properly documented in the specification,
-   it is also possible to have 'browser' and 'track' lines in BED files that
-   do not follow the standard format and should be ignored.  Examination
-   of the BED file reading code in
-   http://genome-source.cse.ucsc.edu/gitweb/?p=kent.git shows that BED
-   files can also have comment lines starting with '#', leading whitespace
-   is stripped, and that fields are separated by one or more consecutive
-   whitespace characters.
-
-   The alternative format was originally for reading positions in VCF
-   format.  This expects two columns, which indicate the reference and
-   a position.  The position corresponds to a single base, and unlike
-   BED counts from 1.
-
-   Which format is in use is determined based on whether one or two
-   numbers can be decoded on the line.  As this choice is made line-by-line
-   in this implementation, it is possible (but probably a bad idea) to mix
-   both formats in the same file.  If trying to read a VCF file by this
-   method, it would be important to ensure that the third column (ID) does
-   not contain any entries that start with a digit, to avoid the line
-   erroneously being parsed as a BED file entry.
-
-   The BED specification is at http://www.genome.ucsc.edu/FAQ/FAQformat.html
-   The VCF specification is at https://github.com/samtools/hts-specs
- */
+// Reads BED lines (0-based, half-open; '#', 'browser' and 'track' lines are
+// skipped) or, per line, two-column 1-based "chrom pos" lines as in VCF.
 
 void *bed_read(const char *fn, quant_t *quant)
 {
@@ -553,9 +500,7 @@ void *bed_read(const char *fn, quant_t *quant)
             end = beg--; // Counts from 1 instead of 0 for BED files
         }
         if (num < 1 || end < beg) {
-            // These two are special lines that can occur in BED files.
-            // Check for them here instead of earlier in case someone really
-            // has called their reference "browser" or "track".
+            // Checked here in case a reference is really named "browser" or "track".
             if (0 == strcmp(ref, "browser")) continue;
             if (0 == strcmp(ref, "track")) continue;
             if (num < 1) {

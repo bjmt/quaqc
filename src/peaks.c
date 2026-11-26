@@ -17,18 +17,10 @@
  *
  */
 
-// MACS3-style no-control peak calling (Pass B). See peaks.h for the contract
-// and quaqc-is-a-c-based-linked-river.md for the algorithm/architecture notes.
-//
-// Pass A (the QC stream in bam.c) records each passing nuclear read's insertion
-// site; with --low-mem we instead re-read the nuclear chromosomes one at a
-// time. Here we build a Tn5-insertion pileup with a fixed extension window,
-// estimate a local Poisson
-// lambda from a large (llocal) window, score every breakpoint segment, keep
-// only the sparse segments above the p-value floor implied by the q cutoff
-// (qscore <= pscore, so anything callable at q<=qval already has
-// pscore >= -log10(qval)), then apply a genome-wide Benjamini-Hochberg q-value
-// over just those retained segments (N = effective genome size) and call peaks.
+// MACS3-style no-control peak calling (Pass B; see peaks.h). Segments of the
+// insertion pileup are scored against a local Poisson lambda, only those at or
+// above the p-value floor implied by the q cutoff are kept (q <= p), and a
+// genome-wide Benjamini-Hochberg correction over them gives q-values.
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -77,9 +69,7 @@ typedef struct {
 // Lazy-max-heap entry on the topographic-prominence ratio.
 typedef struct { double r; int64_t m, n; } heap_t;
 
-// Reusable per-thread scratch for emit_peak_split, allocated once per sample
-// in quaqc_call_peaks and grown on demand to the largest peak seen. Saves
-// ~7 alloc()s per called peak.
+// Scratch for emit_peak_split, reused across a sample's peaks.
 typedef struct {
   // sized to the peak's n_parts (parts overlapping the peak interval).
   int64_t   *idx, *maxima;
@@ -89,9 +79,7 @@ typedef struct {
   hts_pos_t *valley_e, *splits;
   int8_t    *alive;
   int64_t   cap_max;
-  // max-heap of {ratio, m, n} for worst-pair selection. Lazy entries are
-  // validated against alive[]/next_l[] on pop. Capacity needs to hold the
-  // initial nmax-1 pairs plus up to nmax pushes during the loop.
+  // Lazy max-heap of {ratio, m, n}; holds up to 2*nmax entries.
   heap_t   *heap;
   int64_t   cap_heap;
 } split_scratch_t;
@@ -106,11 +94,7 @@ static void scratch_free(split_scratch_t *sc) {
   memset(sc, 0, sizeof(*sc));
 }
 
-// Grow scratch buffers to hold at least `n_parts` part-sized and `nmax`
-// maxima-sized entries (and 2*nmax heap entries). Each underlying array
-// grows by power-of-two so total reallocation cost across a sample is
-// O(log peak_size). The caps are tracked separately because nmax << n_parts
-// in general and heap capacity needs ~2x of nmax.
+// Grow scratch to n_parts part entries, nmax maxima and 2*nmax heap entries.
 static void scratch_reserve(split_scratch_t *sc, int64_t n_parts, int64_t nmax) {
   if (n_parts > sc->cap_parts) {
     int64_t c = sc->cap_parts ? sc->cap_parts : 64;
@@ -189,18 +173,8 @@ static int cmp_seg_genomic(const void *a, const void *b) {
 
 // --- stats ----------------------------------------------------------------------
 
-// P(X >= k | Poisson(lambda)) == regularized lower incomplete gamma P(k, lambda)
-// == kf_gammap(k, lambda). Returned as -log10, clamped for numerical safety.
-//
-// kf_gammap evaluates in linear space and underflows to exactly 0.0 once the
-// true probability drops below ~1e-308 (the smallest representable positive
-// double). To avoid the discontinuous cliff at that boundary -- which would
-// otherwise show up as a sudden jump to PEAKS_MAX_LOG10 in the qscore track on
-// strong peaks -- we fall back to a log-space approximation when kf_gammap
-// underflows. For k >> lambda the Poisson upper tail is dominated by its
-// first term, so log P(X >= k | lambda) ~ -lambda + k ln(lambda) - lgamma(k+1)
-// (the omitted higher-order terms add at most ~ln(1/(1 - lambda/(k+1))), which
-// is negligible in the underflow regime).
+// -log10 P(X >= k | Poisson(lambda)) via kf_gammap, clamped. If that underflows,
+// use the tail's dominant first term in log space instead.
 static double poisson_log10p(const int64_t k, double lambda) {
   if (k <= 0) return 0.0;
   if (lambda < 1e-100) lambda = 1e-100;
@@ -212,9 +186,7 @@ static double poisson_log10p(const int64_t k, double lambda) {
     return v;
   }
   if (p >= 1.0) return 0.0;
-  // p underflowed to 0 in double precision: use the dominant-term log
-  // expression directly. v_nat = -ln P(X>=k|lambda) ~ lambda - k ln(lambda)
-  //                                                  + lgamma(k+1).
+  // -ln P ~ lambda - k ln(lambda) + lgamma(k + 1)
   const double v_nat = lambda - (double) k * log(lambda)
                      + kf_lgamma((double) k + 1.0);
   double v = v_nat / PEAKS_LN10;
@@ -371,12 +343,8 @@ static void score_chrom(const int tid, const hts_pos_t seqlen,
   if (n == 0) return;
   radix_sort_pos(cuts, tmp, n);
 
-  // Sweep the union of the pileup- and llocal-window breakpoints. Within each
-  // [a, b) segment the extension pileup and the local cut count are constant,
-  // so the Poisson score is constant too. The local lambda is the max of the
-  // genome-wide rate and the llocal density. This matches MACS3's no-control
-  // path (PeakDetect.py __call_peaks_wo_control: "slocal and d-size local bias
-  // are not calculated"; it uses llocal only).
+  // Sweep the pileup and llocal breakpoints; both counts are constant within
+  // each [a, b). As in MACS3's no-control path, lambda uses llocal only.
   int64_t ip = 0, jp = 0, il = 0, jl = 0;   // pileup beg/end, llocal beg/end
   int64_t pile = 0, winc_l = 0;
   hts_pos_t a = 0;
@@ -463,23 +431,15 @@ static void emit_peak(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     const int64_t chr_end, const hts_pos_t pbeg, const hts_pos_t pend,
     const hts_pos_t min_len, int64_t *n_peaks, int64_t *rip, int64_t *peak_bp);
 
-// Subpeak splitting via topographic prominence. When split_prom > 0, walk the
-// constituent retained segments inside [pbeg, pend) (in genomic order), find
-// local-maximum pileup segments, and split the peak at the lowest-pileup
-// "valley" segment between two adjacent maxima whenever
-//     valley.pileup < split_prom * min(maxL.pileup, maxR.pileup).
-// Each resulting sub-range is then emitted through emit_peak (which still
-// applies the min_len floor independently per subpeak). split_prom <= 0
-// disables splitting entirely (original single-peak behaviour).
+// Split a peak at the valley between adjacent pileup maxima when
+// valley < split_prom * min(left, right); split_prom <= 0 disables it.
 static void emit_peak_split(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     const char *label, const seg_t *segs, const int64_t s,
     const int64_t chr_end, const hts_pos_t pbeg, const hts_pos_t pend,
     const hts_pos_t min_len, const double split_prom, split_scratch_t *sc,
     int64_t *n_peaks, int64_t *rip, int64_t *peak_bp) {
 
-  // Trivial-peak short-circuit: a peak shorter than two min_len's cannot
-  // yield two surviving subpeaks (each half would have to be < min_len and
-  // would be dropped), so skip the splitter work entirely.
+  // Too short to give two subpeaks of min_len.
   if (split_prom <= 0.0 || pend - pbeg < 2 * min_len) {
     emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, pbeg, pend,
         min_len, n_peaks, rip, peak_bp);
@@ -505,9 +465,7 @@ static void emit_peak_split(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     idx[ni++] = t;
   }
 
-  // Local maxima (any strict-or-equal-pleateau local max in pileup). Pileup is
-  // noisy at the breakpoint scale, so we collect every candidate here and use
-  // an iterative noise-suppression pass below to keep only the prominent ones.
+  // All local maxima (plateaus included); the pass below keeps prominent ones.
   int64_t *maxima = sc->maxima;
   int64_t nmax = 0;
   for (int64_t i = 0; i < n_parts; i++) {
@@ -523,17 +481,9 @@ static void emit_peak_split(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     return;
   }
 
-  // Iterative topographic-prominence noise suppression.
-  //
-  // For each adjacent pair of alive maxima we cache: the pileup of the lowest
-  // segment between them (`valley_p[m]`) and the genomic end of that segment
-  // (`valley_e[m]`, used later as the split position). Maxima are linked in a
-  // doubly-linked list so we can drop any one in O(1). When we drop a max j
-  // between alive neighbours i and k, the new valley between i and k is
-  // simply min(valley_p[i], pile[j], valley_p[j]) -- and the new valley_e is
-  // whichever of the three sources actually attains that minimum. Finding the
-  // least-prominent surviving pair is a single walk through the linked list.
-  // Net cost is O(nmax^2) per peak instead of O(n_parts * nmax^2).
+  // Drop the least prominent maximum until none remain below split_prom.
+  // Alive maxima form a linked list; valley_p/valley_e cache the lowest
+  // segment between neighbours (valley_e becomes the split position).
   int64_t   *valley_p = sc->valley_p;
   hts_pos_t *valley_e = sc->valley_e;
   int64_t   *prev_l   = sc->prev_l;
@@ -571,10 +521,7 @@ static void emit_peak_split(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     heap_push(heap, &heap_n, e);
   }
 
-  // Pop the worst pair; lazily skip entries that have been merged-over by an
-  // earlier drop. Each outer step is O(log nmax); total per peak is
-  // O(nmax log nmax) -- a big win over the previous O(nmax^2) scan when many
-  // breakpoint-ripple maxima are present.
+  // Pop the worst pair, skipping stale entries.
   for (;;) {
     heap_t top;
     bool found = false;
@@ -639,10 +586,8 @@ static void emit_peak_split(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
       min_len, n_peaks, rip, peak_bp);
 }
 
-// Emit one merged peak [pbeg, pend) (within chromosome segs[s..chr_end)).
-// Drops peaks shorter than min_len. Summit/scores come from the highest-pileup
-// constituent segment; reads-in-peak counts insertions over fully-enclosed
-// segments (qualifying or bridged).
+// Emit peak [pbeg, pend) unless shorter than min_len. Summit and scores come
+// from its highest-pileup segment, reads-in-peak from fully enclosed segments.
 static void emit_peak(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     const char *label, const seg_t *segs, const int64_t s,
     const int64_t chr_end, const hts_pos_t pbeg, const hts_pos_t pend,
@@ -683,12 +628,8 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
   }
 
   const int64_t n_ins = results->nucl->filt_n;       // one insertion per passing read
-  // Effective genome size (the N used for both lambda_bg and the
-  // Benjamini-Hochberg correction). By default this is the effective nuclear
-  // genome size reported by quaqc (results->nuc_act): the summed nuclear
-  // chromosome sizes, accounting for --target-list / --blacklist and
-  // excluding organelles. --peaks-gsize overrides it with a user-supplied
-  // value (e.g. a mappable genome size, to match MACS3's -g).
+  // Genome size for lambda_bg and BH: --peaks-gsize, else the effective
+  // nuclear size (after -t/-b).
   const bool   g_user = params->peaks_gsize > 0;
   const double g_eff  = g_user
     ? (double) params->peaks_gsize : (double) results->nuc_act;
@@ -704,9 +645,7 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
 
   hts_pos_t min_len = params->peaks_min_len > 0
     ? params->peaks_min_len : params->peaks_extsize;
-  // max_gap default = DEFAULT_PEAKS_MAX_GAP (1 in 1.7). Tight merging gives
-  // close MACS3 parity for BED-tag input; the extsize-based default used
-  // earlier produced visibly more peak merging than macs3 callpeak.
+  // A tight default gap (1) matches macs3 callpeak's merging closely.
   hts_pos_t max_gap = params->peaks_max_gap;
   if (max_gap < 0) {
     max_gap = DEFAULT_PEAKS_MAX_GAP;
@@ -749,9 +688,7 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
   free(cuts); free(tmp);
   kh_destroy(pscore, cache);
 
-  // Genome-wide Benjamini-Hochberg over the retained (pscore >= floor) segments.
-  // Every position callable at q<=qval has pscore>=floor, so these segments hold
-  // all of the BH "rank" mass; N is the effective genome size.
+  // Genome-wide BH over retained segments (N = effective genome size).
   if (segs_n > 0) {
     qsort(segs, segs_n, sizeof(seg_t), cmp_seg_pscore_desc);
     int64_t rank = 0;
@@ -779,9 +716,8 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
   // sample (grows on demand). Eliminates ~7 per-peak alloc()s when splitting.
   split_scratch_t sc; scratch_init(&sc);
 
-  // Per chromosome: emit the qscore track over retained segments, then form
-  // peaks by merging qualifying (qscore>=q_cut) segments whose genomic gap is
-  // <= max_gap, dropping any merged peak shorter than min_len.
+  // Per chromosome: write the qscore track, then merge segments with
+  // qscore >= q_cut and gaps <= max_gap into peaks.
   int64_t s = 0;
   while (s < segs_n) {
     int tid = segs[s].tid;
@@ -789,11 +725,7 @@ void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
     while (chr_end < segs_n && segs[chr_end].tid == tid) chr_end++;
 
     if (qs_f != NULL) {
-      // Run-length encode adjacent retained segments that share the same
-      // qscore (common where BH monotonicity clamps consecutive pscores to
-      // an identical q, or where pileup+lambda are unchanged across a
-      // breakpoint). One row per maximal constant-qscore run, matching the
-      // semantics of the regular --bedGraph emitter in depth.c.
+      // One row per run of adjacent segments with equal qscore.
       hts_pos_t run_beg = -1, run_end = -1;
       double    run_q   = 0.0;
       for (int64_t k = s; k < chr_end; k++) {

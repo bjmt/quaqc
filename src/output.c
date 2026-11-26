@@ -66,21 +66,14 @@ static bool check_if_matching_fn(const char *old, const char *new) {
   return answer;
 }
 
-// Build a new filename from an input path, optionally overriding the
-// directory, optionally stripping a trailing .bam/.cram (case-insensitive),
-// and appending new_ext. Hand-rolled splitter rather than basename(3) /
-// dirname(3): on macOS (and POSIX-permissibly on glibc too) those functions
-// may return pointers to internal static storage that concurrent threads
-// clobber, which manifested as garbled / colliding output filenames when
-// multiple workers landed in print_results at once.
+// Output filename from an input path: optional new directory, optional .bam/.cram
+// strip, then new_ext. Avoids basename(3)/dirname(3), which aren't thread-safe.
 static char *make_new_fn(const char *old_fn, char *new_dir, char *new_ext, const bool strip) {
   // Split off the basename at the last '/'.
   const char *slash = strrchr(old_fn, '/');
   const char *base  = slash ? slash + 1 : old_fn;
 
-  // Pick the directory component. Mirrors dirname(3)'s output for the inputs
-  // quaqc actually sees: relative names ("file.bam") and rooted paths
-  // ("/a/b/file.bam"); a leading-only slash ("/file.bam") collapses to "/".
+  // As dirname(3): "x.bam" -> ".", "/a/b/x.bam" -> "/a/b", "/x.bam" -> "/".
   const char *dir;
   size_t      dir_len;
   if (new_dir != NULL) {
@@ -446,9 +439,7 @@ int init_json(const params_t *params) {
   return 0;
 }
 
-// Need to be able to keep track to know if a sample has to be printed first
-// or not, which changes the formatting. The array_first is for the array
-// printing macros. All the json functions are behind a mutex in quaqc.c.
+// JSON separator state (first sample, first array element); guarded by a mutex in quaqc.c.
 static bool json_first = true, array_first = true;
 
 int append_json_fail(char *fn) {

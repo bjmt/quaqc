@@ -358,10 +358,8 @@ test_warn_flen_populated() {
 }
 
 # --- Regression: bug #6 (coverage undercount for nested reads) ---
-# Two nuclear PE pairs where the inner R1 has a strictly shorter qend than the outer R1.
-# Outer: R1=[100,300), inner: R1=[150,200). Both R2s at [350,400).
-# Fixed non-overlapping cov = 200+50 = 250; bug shrinks last_end to 200 → cov = 100+50 = 150.
-# genome_cov = non-overlapping-bases / chrom-size = 250/1000 = 0.25 (fixed), 0.15 (bug).
+# Outer R1 [100,300), inner R1 [150,200), both R2s [350,400) on a 1000bp chr:
+# coverage 250bp → 0.25 (the bug gave 0.15).
 
 test_nested_read_coverage() {
   local d="$1"

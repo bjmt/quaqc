@@ -20,9 +20,7 @@ rm -f reads.test.txt
 rm -f diff.txt
 
 # --- Peak calling regression -----------------------------------------------------
-# Pinned parameters keep this deterministic across environments. Only the peak
-# coordinates (cols 1-4) are compared, so the check does not depend on exact
-# floating-point score formatting.
+# Pinned parameters; only peak coordinates (cols 1-4) are compared.
 
 echo "Running test of quaqc peak calling."
 

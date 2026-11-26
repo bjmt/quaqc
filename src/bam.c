@@ -36,13 +36,8 @@
 #include "peaks.h"
 #include "bgzio.h"
 
-// Chimeric reads generate multiple lines in a SAM. A random fragment of the
-// read will be assigned as a primary alignment, whereas the remaining fragments
-// will be assigned as supplementary alignments. All fragments will have
-// bits 0x40 and 0x80 set.
-//
-// Secondary alignments are when a read aligns to multiple locations. The first/best
-// alignment will be marked as primary, and additional ones as secondary.
+// Chimeric reads: one primary fragment, the rest supplementary (0x800).
+// Multi-mapped reads: one primary alignment, the rest secondary (0x100).
 
 #define is_1st(x) (((x)->core.flag & (BAM_FSECONDARY|BAM_FSUPPLEMENTARY)) == 0)
 #define is_2nd(x) (((x)->core.flag & BAM_FSECONDARY) != 0)
@@ -83,7 +78,7 @@ static inline bool frag_filter(const bam1_t *aln, const hts_pos_t qlen, const pa
   const bool proper_mate = is_proper_mate(aln);
   const hts_pos_t flen = llabs(aln->core.isize);
   // Pass if: (1) is SE, or
-  //          (2) is PE, has a passing frag size, no dovetailing, and a propely mapped mate (|-><-|), or
+  //          (2) is PE, has a passing frag size, no dovetailing, and a properly mapped mate (|-><-|), or
   //          (3) is PE and --use-nomate is set
   return
 /*1*/ ((aln->core.flag & BAM_FPAIRED) == 0)       ||
@@ -469,9 +464,8 @@ static void calc_nucl_shared_stats(stats_t *stats, const globals_t *nucl_shared,
       stats->tes = (double)tes_tss_max / tes_bkg_avg;
     }
   }
-  // This can be done because quaqc requires the depths struct to at minimum contain depths 0 and 1.
-  // The current approach adds potentially quite bad accuracy when --target-list is used, since reads
-  // that overlap outside the target regions will contribute extra depths.
+  // Relies on depths holding at least 0 and 1. With --target-list, reads
+  // extending past the targets add extra depth, so this is less accurate.
   if (!params->omit_depth) {
     int64_t depths_total = 0;
     for (int i = 0; i < params->depth_max + 1; i++) {
@@ -577,11 +571,8 @@ static stats_t *merge_all_stats_by_type(stats_t *seqs, const int n, enum seq_typ
   }
 }
 
-// Shared with peaks.c (Pass B) ----------------------------------------------------------
-//
-// These wrap the same filtering and Tn5-correction logic used by the main QC pass
-// (Pass A) above, so the peak-calling re-scan (Pass B) sees an identical read set.
-// Keep this the single source of truth: do not duplicate the predicates elsewhere.
+// Shared with peaks.c ----------------------------------------------------------------------
+// The single source of truth for the peak-calling read set and insertion sites.
 
 bool quaqc_read_passes(const bam1_t *aln, const char *seq, const params_t *params,
     hts_pos_t *qend_out, hts_pos_t *qlen_out) {

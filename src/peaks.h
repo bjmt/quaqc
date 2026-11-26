@@ -31,20 +31,10 @@ peak_cuts_t *peak_cuts_init(const bam_hdr_t *hdr);
 void peak_cuts_add(peak_cuts_t *pc, const int tid, const hts_pos_t cut);
 void peak_cuts_destroy(peak_cuts_t *pc);
 
-// MACS3-style, no-control peak calling for one sample (Pass B + emission).
-//
-// Called from quaqc_run() after the main QC pass (Pass A), with the BAM still
-// open + indexed and the per-sequence stats list / nuclear aggregates already
-// finalized in results. Takes insertion sites from pc (re-reading the BAM for
-// chromosomes it lacks, or all of them when pc is NULL), builds a
-// Tn5-insertion pileup, computes Poisson p-values against a local lambda,
-// applies a genome-wide Benjamini-Hochberg q-value, and writes
-// <sample>.narrowPeak.gz (and, if params->peaks_qscore, a -log10(q) bedGraph).
-//
-// Sets results->peaks_called. When auto_frip is true (no -P peak set was
-// given), the called peaks also become the FRiP peak set: results->nucl->rip_n,
-// ->frip, ->peaks_n and ->peak_total are filled and results->peaks_auto is set.
-// quant population is intentionally left to the caller (see quaqc_run()).
+// MACS3-style no-control peak calling for one sample, after Pass A. Uses the
+// insertion sites in pc (re-reading the BAM where it has none) and writes
+// <sample>.narrowPeak.gz, plus a -log10(q) bedGraph with --peaks-qscore.
+// Sets results->peaks_called; with auto_frip the peaks also drive FRiP.
 void quaqc_call_peaks(htsFile *bam, bam_hdr_t *hdr, results_t *results,
     const params_t *params, bool auto_frip, peak_cuts_t *pc);
 

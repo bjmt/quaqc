@@ -58,10 +58,7 @@
 
 #define DEFAULT_RG_TAG              "RG"
 
-// Tn5 shift defaults: in 1.7 the reverse shift changed from 5 to 4. The
-// 9-bp Tn5 staggered cut means each strand's 5' end is 4 bp into the genome
-// from the molecule's centre, so +4/-4 is the symmetric, more accurate
-// convention (the older +4/-5 came from a 9-bp-between-cuts interpretation).
+// Tn5 shifts: +4/-4 since 1.7 (symmetric for the 9-bp stagger), +4/-5 before.
 #define TN5_FORWARD_SHIFT              4
 #define TN5_REVERSE_SHIFT              4
 
@@ -121,9 +118,8 @@ typedef struct params_t {
   char *peaks_ext, *peaks_dir, *qscore_ext;
   void *peaks, *tss, *blist, *tlist, *trg;
   int peaks_n, tss_n, blist_n, tlist_n, trg_n, tn5_fwd, tn5_rev;
-  // Peak calling (--call-peaks); peaks_max_gap < 0 means "use peaks_extsize".
-  // peaks_gsize > 0 overrides the default effective nuclear genome size.
-  // peaks_split_prom > 0 enables topographic-prominence subpeak splitting.
+  // Peak calling: peaks_max_gap < 0 means the default, peaks_gsize > 0 sets
+  // the genome size, peaks_split_prom > 0 enables subpeak splitting.
   bool call_peaks, peaks_qscore;
   int peaks_extsize, peaks_llocal, peaks_min_len, peaks_max_gap;
   int64_t peaks_gsize;

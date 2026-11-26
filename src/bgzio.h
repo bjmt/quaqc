@@ -20,11 +20,7 @@
  *
  */
 
-// Thin printf/puts/putc helpers over htslib's BGZF (block-gzip). Used for
-// the gzipped genomic-interval outputs (bedGraph, BED, narrowPeak, qscore
-// bedGraph) so the files are tabix-indexable while still being valid gzip
-// streams readable by gzip(1) / zcat. htslib's BGZF API has bgzf_write but
-// no bgzf_printf, so we wrap vsnprintf + bgzf_write ourselves.
+// printf/puts/putc over BGZF, for the gzipped (and tabix-indexable) outputs.
 
 #include <stdarg.h>
 #include <stdint.h>
@@ -34,9 +30,7 @@
 #include <string.h>
 #include "htslib/bgzf.h"
 
-// Format into a stack buffer (most quaqc output lines are well under 1024
-// bytes); fall back to a heap buffer for the rare wide cases. Returns the
-// number of bytes written on success, -1 on error.
+// Formats on the stack, or the heap for long lines. Returns bytes written or -1.
 static inline int bgzf_vprintf_(BGZF *fp, const char *fmt, va_list ap) {
   char buf[1024];
   va_list ap2; va_copy(ap2, ap);

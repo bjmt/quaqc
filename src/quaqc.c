@@ -717,10 +717,7 @@ static void destroy_results(results_t *results) {
 
 // main program loop ----------------------------------------------------------------------
 
-// Pop the next sample index from the shared work queue. Returns true and sets
-// *out when a sample was available, false once drained. Replaces the previous
-// static block-partition schedule so threads that finish early move on to the
-// next pending sample instead of idling.
+// Pop the next sample index from the shared queue; false once drained.
 static bool pop_next_sample(int *out) {
   pthread_mutex_lock(&queue_lock);
   int i = next_sample_idx;
@@ -1464,9 +1461,7 @@ static int quaqc_main(int argc, char *argv[]) {
   sample_count = argc - optind;
 
   if (params->quant_f != NULL && peak_bed == NULL) {
-    // The quant matrix needs one shared peak set across all samples; per-sample
-    // called peaks cannot form a coherent peak x sample matrix. Skip quant but
-    // still call/emit peaks (and use them for FRiP) per sample.
+    // Quant needs one peak set shared by all samples, so skip it.
     if (params->call_peaks) {
       warn("--quant needs a shared peak set via --peaks; quant skipped (peaks still called).");
       params->quant_f = NULL;
