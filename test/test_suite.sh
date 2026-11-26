@@ -1170,6 +1170,17 @@ test_quant_with_target_and_blacklist() {
   done
 }
 
+test_omit_depth_genome_cov() {
+  local d="$1"
+  cp "$SHARED/basic_pe.bam"     "$d/b.bam"
+  cp "$SHARED/basic_pe.bam.bai" "$d/b.bam.bai"
+  # Same 0.5 coverage as test_read_depth_calculation, without the histogram.
+  "$QUAQC" --no-out --omit-depth --json "$d/out.json" "$d/b.bam" >/dev/null || return 1
+  local depth="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['depth']"
+  assert_eq "genome_cov" "$(jq_get "$d/out.json" "${depth}['genome_cov']")" "0.5" || return 1
+  assert_eq "histogram" "$(jq_get "$d/out.json" "${depth}['depths_histogram']")" "None"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1299,6 +1310,7 @@ for t in \
   lowmem_peaks_same \
   bed_ins_output \
   quant_with_target_and_blacklist \
+  omit_depth_genome_cov \
 ; do
   run_test "$t"
 done

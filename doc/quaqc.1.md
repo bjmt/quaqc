@@ -244,6 +244,8 @@ accomplished using `samtools` in the following manner during alignment:
 **\--omit-depth**
 :   Skip generation of the read depths histogram. This can shave off a
     small percentage of the runtime for regular short read experiments (<10%).
+    Genome coverage is still reported, from the bases spanned by passing reads
+    (which, unlike the histogram, counts deletions as covered).
     The savings may be more substantial for long read experiments, as quaqc
     has to iterate over the entire alignment length to count per-base depths.
 

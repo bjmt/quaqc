@@ -664,8 +664,19 @@ int append_json_result(char *fn, results_t *results, const params_t *params) {
   fjson_write(fjson, "            },\n");
   double LN_G = (double) null_get(results->nucl, avg_qlen) * (double) null_get(results->nucl, filt_n);
   if (results->nuc_act) LN_G /= results->nuc_act;
-  if (params->omit_depth) { // TODO: I could still print LN_G if I wanted to...
-    fjson_write(fjson, "            \"depth\": null,\n");
+  if (params->omit_depth) {
+    // Only genome_cov is available (quaqcr expects the depth stats all null).
+    fjson_write(fjson, "            \"depth\": {\n");
+    fjson_write(fjson, "              \"genome_cov\": %f,\n", null_get(results->nucl, naive_cov));
+    fjson_write(fjson, "              \"read_depth_average\": null,\n");
+    fjson_write(fjson, "              \"addn_stats_are_suspect\": null,\n");
+    fjson_write(fjson, "              \"depths_min\": null,\n");
+    fjson_write(fjson, "              \"depths_1st_pctile\": null,\n");
+    fjson_write(fjson, "              \"depths_sd\": null,\n");
+    fjson_write(fjson, "              \"depths_99th_pctile\": null,\n");
+    fjson_write(fjson, "              \"depths_max\": null,\n");
+    fjson_write(fjson, "              \"depths_histogram\": null\n");
+    fjson_write(fjson, "            },\n");
   } else {
     fjson_write(fjson, "            \"depth\": {\n");
     bool warn_depth = !!results->nucl_shared->depths[params->depth_max];
@@ -1139,15 +1150,10 @@ int print_results(char *fn, results_t *results, const params_t *params) {
     fprintf(fout, " Max recorded size:         %'14"PRId64"\n", null_get(results->nucl, max_flen));
     fputc('\n', fout);
   }
-  if (params->omit_depth) {
-    // TODO: Fix the cov numbers and use that instead when --omit-depth is used!
-    printWS(WS, fout);
-    fprintf(fout, "Genome coverage:                           ---\n");
-  } else {
-    printWS(WS, fout);
-    fprintf(fout, "Genome coverage:                %'18.3f%%\n", 100.0 * null_get(results->nucl, genom_cov));
-  }
-  /* fprintf(fout, "Naive coverage:                %'18.3f%%\n", 100.0 * null_get(results->nucl, naive_cov)); */
+  // Without the depth histogram, coverage comes from the bases read spans cover.
+  printWS(WS, fout);
+  fprintf(fout, "Genome coverage:                %'18.3f%%\n", 100.0 * (params->omit_depth
+        ? null_get(results->nucl, naive_cov) : null_get(results->nucl, genom_cov)));
   fputc('\n', fout);
   double LN_G = (double) null_get(results->nucl, avg_qlen) * (double) null_get(results->nucl, filt_n);
   if (results->nuc_act) LN_G /= results->nuc_act;

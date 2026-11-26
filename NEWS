@@ -48,6 +48,12 @@ CHANGES IN DEVELOPMENT VERSION
   system-wide shared libdeflate instead (see INSTALL); builds against a
   system-wide HTSlib (hts_dyn=1, as for Bioconda) are unaffected.
 
+* Genome coverage is now reported with --omit-depth (and so --fast) too,
+  computed from the bases spanned by passing reads; it only differs from the
+  usual value in counting deletions as covered (by ~0.001% on a typical
+  sample). In the JSON, "depth" is then an object with only genome_cov set
+  (and its other fields null), rather than null altogether.
+
 * Editing a header file now rebuilds every object that includes it (the
   Makefile previously only tracked the .c files, which could silently leave
   stale objects behind).
