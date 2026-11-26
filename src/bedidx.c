@@ -233,10 +233,11 @@ static int bed_minoff(const bed_reglist_t *p, hts_pos_t beg) {
     return min_off;
 }
 
+// Returns the namei of the first overlapping interval, or -1 for no overlap.
 static int64_t bed_overlap_ret_idx_core(const bed_reglist_t *p, hts_pos_t beg, hts_pos_t end)
 {
     int i, min_off;
-    if (p->n == 0) return 0;
+    if (p->n == 0) return -1;
     min_off = bed_minoff(p, beg);
 
     for (i = min_off; i < p->n; ++i) {
@@ -317,9 +318,11 @@ int64_t bed_overlap_ret_idx(const void *_h, const char *chr, hts_pos_t beg, hts_
 {
     const reghash_t *h = (const reghash_t*)_h;
     khint_t k;
-    if (!h) return 0;
+    // -1, not 0: index 0 is a real peak, and returning it here used to add
+    // every read on a peak-free chromosome to the first peak's --quant count.
+    if (!h) return -1;
     k = kh_get(reg, h, chr);
-    if (k == kh_end(h)) return 0;
+    if (k == kh_end(h)) return -1;
     return bed_overlap_ret_idx_core(&kh_val(h, k), beg, end);
 }
 

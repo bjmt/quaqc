@@ -16,6 +16,10 @@ CHANGES IN DEVELOPMENT VERSION
   were affected (about 1% in typical ATAC-seq data), so reported values change
   very slightly.
 
+* Fixed --quant adding every passing read on a nuclear sequence with no peaks
+  in the --peaks file (e.g. unplaced contigs or scaffolds) to the count of the
+  first peak in the file. Other peaks were not affected.
+
 * Fixed spurious "ghost" intervals in --bedGraph output. Whenever two reads
   were further apart than the bedGraph buffer (512 bp by default), stale
   copies of earlier coverage were written into the gap between them. These

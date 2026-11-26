@@ -1061,6 +1061,27 @@ test_bedgraph_no_ghosts() {
     "chr1 950 1050 1;chr1 3950 4050 1;"
 }
 
+# --- Regression: --quant counted reads on peak-free chromosomes in peak 0 ---
+test_quant_peak_free_chrom() {
+  local d="$1"
+  local seq; seq=$(python3 -c "print('ACGT'*12+'AC', end='')")
+  {
+    chr_header chr1 5000 chr2 5000
+    for p in 101 201; do
+      printf 'a%d\t0\tchr1\t%d\t60\t50M\t*\t0\t0\t%s\t*\n' "$p" "$p" "$seq"
+    done
+    for p in 1001 1101 1201 1301 1401; do
+      printf 'b%d\t0\tchr2\t%d\t60\t50M\t*\t0\t0\t%s\t*\n' "$p" "$p" "$seq"
+    done
+  } | make_bam "$d/q.bam"
+  printf 'chr1\t100\t300\tpk1\nchr1\t3000\t3200\tpk2\n' > "$d/peaks.bed"
+  "$QUAQC" -0 --peaks "$d/peaks.bed" --quant "$d/counts.tsv" "$d/q.bam" >/dev/null
+  assert_file_exists "$d/counts.tsv" || return 1
+  # Only the two chr1 reads overlap pk1; the five chr2 reads overlap nothing.
+  assert_eq "pk1 count" "$(awk '$1 == "pk1" {print $2}' "$d/counts.tsv")" "2" || return 1
+  assert_eq "pk2 count" "$(awk '$1 == "pk2" {print $2}' "$d/counts.tsv")" "0"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1183,6 +1204,7 @@ for t in \
   depth_soft_clip \
   gc_with_deletion \
   bedgraph_no_ghosts \
+  quant_peak_free_chrom \
 ; do
   run_test "$t"
 done
