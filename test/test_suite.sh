@@ -1005,6 +1005,43 @@ test_flen_percentiles() {
   assert_eq "flen 99th pctile" "$(jq_get "$d/out.json" "${frag}['size_99th_pctile']")" "300"
 }
 
+# --- Regression: CIGAR offsets in the depth and GC loops ---
+# Depth used to advance its reference offset on S/I ops too, so a soft-clipped
+# read's depth was shifted right past its end and partly never counted. GC used
+# to advance its sequence offset on D/N ops too, reading past the end of SEQ.
+
+test_depth_soft_clip() {
+  local d="$1"
+  # 10S20M at pos 101: 20 covered bases on a 1000bp chromosome → 2% coverage.
+  {
+    chr_header chr1 1000
+    printf 'r1\t0\tchr1\t101\t60\t10S20M\t*\t0\t0\t%s\t*\n' \
+      "$(python3 -c "print('A'*30, end='')")"
+  } | make_bam "$d/sc.bam"
+  "$QUAQC" --no-out --json "$d/out.json" "$d/sc.bam" >/dev/null
+  local dep="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['depth']"
+  assert_eq "genome_cov" "$(jq_get "$d/out.json" "${dep}['genome_cov']")" "0.02" || return 1
+  assert_eq "depths_max" "$(jq_get "$d/out.json" "${dep}['depths_max']")" "1"
+}
+
+test_gc_with_deletion() {
+  local d="$1"
+  # 10M5D10M with SEQ = 10 G + 10 A: exactly 50% GC. Real qualities matter
+  # here, since the old code read them as bases once it ran off the end of SEQ.
+  {
+    chr_header chr1 1000
+    printf 'r1\t0\tchr1\t101\t60\t10M5D10M\t*\t0\t0\t%s\t%s\n' \
+      "$(python3 -c "print('G'*10+'A'*10, end='')")" \
+      "$(python3 -c "print('I'*20, end='')")"
+  } | make_bam "$d/del.bam"
+  "$QUAQC" --no-out --json "$d/out.json" "$d/del.bam" >/dev/null
+  local gc="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['gc']"
+  local dep="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['depth']"
+  assert_eq "gc pct_average" "$(jq_get "$d/out.json" "${gc}['pct_average']")" "50.0" || return 1
+  # The 5bp deletion is not counted as depth: 20 covered bases → 2% coverage.
+  assert_eq "genome_cov" "$(jq_get "$d/out.json" "${dep}['genome_cov']")" "0.02"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1124,6 +1161,8 @@ for t in \
   depths_max_pileup \
   gc_mixed_extremes \
   unfiltered_secondary_counts \
+  depth_soft_clip \
+  gc_with_deletion \
 ; do
   run_test "$t"
 done

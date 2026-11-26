@@ -162,21 +162,28 @@ static hts_pos_t bases_covered(const bam1_t *b) {
 
 static void read_gc(const bam1_t *aln, int *at, int *gc) {
   const uint32_t *cigar = bam_get_cigar(aln);
+  const uint8_t *seq = bam_get_seq(aln);
+  const int l_qseq = aln->core.l_qseq;
   static const int query[16] = {
   //M I D N  S H P =  X B ? ?  ? ? ? ?
     1,1,0,0, 0,0,0,1, 1,0,0,0, 0,0,0,0
   };                         // A C G T N
   static const int is_at[5] = { 1,0,0,1,0 };
   static const int is_gc[5] = { 0,1,1,0,0 };
-  for (int k = 0, r = 0, b; k < aln->core.n_cigar; k++) {
+  // q is the offset into the stored sequence, so it only advances on ops that
+  // consume query bases (M, I, S, =, X). Advancing it on D/N/H/P as well used
+  // to shift every later base and could read past the end of the sequence.
+  for (int k = 0, q = 0, b, op; k < aln->core.n_cigar; k++) {
+    op = bam_cigar_op(cigar[k]);
     b = bam_cigar_oplen(cigar[k]);
-    if (query[bam_cigar_op(cigar[k])]) {
-      for (int i = r; i < r + b; i++) {
-        *at += is_at[seq_nt16_int[bam_seqi(bam_get_seq(aln), i)]];
-        *gc += is_gc[seq_nt16_int[bam_seqi(bam_get_seq(aln), i)]];
+    if (query[op]) {
+      const int e = min(q + b, l_qseq);
+      for (int i = q; i < e; i++) {
+        *at += is_at[seq_nt16_int[bam_seqi(seq, i)]];
+        *gc += is_gc[seq_nt16_int[bam_seqi(seq, i)]];
       }
     }
-    r += b;
+    if (bam_cigar_type(op) & 1) q += b;
   }
 }
 

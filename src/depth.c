@@ -215,14 +215,19 @@ void add_read_to_depths(const bam1_t *aln, const hts_pos_t qend, void *depths, i
   //M I D N  S H P =  X B ? ?  ? ? ? ?
     1,0,0,0, 0,0,0,1, 1,0,0,0, 0,0,0,0
   };
-  for (int k = 0, r = 0, b; k < aln->core.n_cigar; k++) {
+  // r is the offset from the alignment start on the reference, so it only
+  // advances on ops that consume reference bases (M, D, N, =, X). Advancing it
+  // on S/I/H/P as well used to shift the read's depth to the right, past qend,
+  // where some of it was never counted.
+  for (int k = 0, r = 0, b, op; k < aln->core.n_cigar; k++) {
+    op = bam_cigar_op(cigar[k]);
     b = bam_cigar_oplen(cigar[k]);
-    if (query[bam_cigar_op(cigar[k])]) {
+    if (query[op]) {
       for (int64_t i = (int64_t) r; i < (int64_t) (r + b); i++) {
         d->hist[(d->beg + i) & (d->size - 1)]++;
       }
     }
-    r += b;
+    if (bam_cigar_type(op) & 2) r += b;
   }
 #ifdef DEBUG0
   print_depths(depths);

@@ -8,6 +8,14 @@ CHANGES IN DEVELOPMENT VERSION
   1.0 seconds with -j 4 instead of 3.2 seconds, and runs writing every output
   type drop from about 29 to 12 seconds. Results are unchanged.
 
+* Fixed CIGAR handling in the read depth and GC content calculations. Depth
+  advanced its reference offset on soft clips and insertions, shifting those
+  reads' coverage to the right (partly past the read end, where it could go
+  uncounted), and GC advanced its sequence offset on deletions and skips,
+  reading past the end of the sequence. Only reads with such CIGAR operations
+  were affected (about 1% in typical ATAC-seq data), so reported values change
+  very slightly.
+
 * Removed a redundant read group lookup that scanned every read's aux tags
   even when --target-rg was not set.
 
