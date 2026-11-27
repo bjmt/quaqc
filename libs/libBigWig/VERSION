@@ -1,5 +1,8 @@
 libBigWig 0.4.11 (https://github.com/dpryan79/libBigWig), MIT license.
 Only the library sources are included; quaqc builds them with -DNOCURL.
-Local change: bwWrite.c compresses blocks with compress2() at level BW_ZLEVEL
-(3 in the quaqc Makefile, which is ~40% faster than the default and gives
-similar file sizes); without BW_ZLEVEL it behaves as upstream.
+Local changes (bwWrite.c, bwValues.c and the added bwDeflate.h):
+- blocks are compressed at level BW_ZLEVEL (3 in the quaqc Makefile) rather
+  than the zlib default (6), which is faster and gives similar file sizes;
+- with BW_LIBDEFLATE (set when quaqc links libdeflate), blocks are
+  (de)compressed with libdeflate instead of zlib, in the same zlib format.
+Without these macros the code behaves as upstream.

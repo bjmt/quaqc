@@ -23,6 +23,7 @@ LDLIBS  +=-lm -lpthread
 ZDIR    ?=./libs/zlib
 HTSDIR  ?=./libs/htslib
 BWDIR   ?=./libs/libBigWig
+BW_ZLEVEL ?=3
 DEFLDIR ?=./libs/libdeflate
 PREFIX  ?=/usr/local
 BINDIR  ?=bin
@@ -119,6 +120,13 @@ else
 	DEFLATELIB=
 endif
 
+# libBigWig uses libdeflate for its (zlib-format) blocks whenever quaqc links it.
+ifneq ($(DEFLATELIB),)
+	BW_DEFL=-DBW_LIBDEFLATE -I$(DEFLDIR)
+else ifneq ($(deflate_dyn),)
+	BW_DEFL=-DBW_LIBDEFLATE
+endif
+
 HTSOPS+=CPPFLAGS="$(HTS_CPPFLAGS)" LDFLAGS="$(HTS_LDFLAGS)"
 
 libz/libz.a:
@@ -169,7 +177,7 @@ src/%.o: src/%.c
 
 # Bundled third-party code: local files only (no curl), and no warnings.
 $(BWDIR)/%.o: $(BWDIR)/%.c
-	$(CC) $(CFLAGS) $(BW_ZINC) -DNOCURL -DBW_ZLEVEL=3 -w -c $< -o $@
+	$(CC) $(CFLAGS) $(BW_ZINC) $(BW_DEFL) -DNOCURL -DBW_ZLEVEL=$(BW_ZLEVEL) -w -c $< -o $@
 
 objects := $(patsubst %.c,%.o,$(wildcard src/*.c))
 

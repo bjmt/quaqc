@@ -1,5 +1,6 @@
 #include "bigWig.h"
 #include "bwCommon.h"
+#include "bwDeflate.h"
 #include <stdlib.h>
 #include <math.h>
 #include <string.h>
@@ -422,7 +423,7 @@ bwOverlappingIntervals_t *bwGetOverlappingIntervalsCore(bigWigFile_t *fp, bwOver
         if(bwRead(compBuf, o->size[i], 1, fp) != 1) goto error;
         if(compressed) {
             tmp = fp->hdr->bufSize; //This gets over-written by uncompress
-            rv = uncompress(buf, (uLongf *) &tmp, compBuf, o->size[i]);
+            rv = bw_uncompress(buf, (uLongf *) &tmp, compBuf, o->size[i]);
             if(rv != Z_OK) goto error;
         } else {
             buf = compBuf;
@@ -516,7 +517,7 @@ bbOverlappingEntries_t *bbGetOverlappingEntriesCore(bigWigFile_t *fp, bwOverlapB
         if(bwRead(compBuf, o->size[i], 1, fp) != 1) goto error;
         if(compressed) {
             tmp = fp->hdr->bufSize; //This gets over-written by uncompress
-            rv = uncompress(buf, (uLongf *) &tmp, compBuf, o->size[i]);
+            rv = bw_uncompress(buf, (uLongf *) &tmp, compBuf, o->size[i]);
             if(rv != Z_OK) goto error;
         } else {
             buf = compBuf;

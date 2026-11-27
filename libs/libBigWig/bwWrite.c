@@ -5,6 +5,7 @@
 #include <math.h>
 #include "bigWig.h"
 #include "bwCommon.h"
+#include "bwDeflate.h"
 
 // quaqc: zlib level for data and zoom blocks (upstream uses the default, 6).
 #ifndef BW_ZLEVEL
@@ -347,7 +348,7 @@ static int flushBuffer(bigWigFile_t *fp) {
 
     if(sz) {
         //compress
-        if(compress2(wb->compressP, &sz, wb->p, wb->l, BW_ZLEVEL) != Z_OK) return 9;
+        if(bw_compress(wb->compressP, &sz, wb->p, wb->l, BW_ZLEVEL) != Z_OK) return 9;
 
         //write the data to disk
         if(fwrite(wb->compressP, sizeof(uint8_t), sz, fp->URL->x.fp) != sz) return 10;
@@ -1097,7 +1098,7 @@ int writeZoomLevels(bigWigFile_t *fp) {
         fp->writeBuffer->currentIndexNode = NULL;
         while(zb) {
             sz = fp->hdr->bufSize;
-            if(compress2(wb->compressP, &sz, zb->p, zb->l, BW_ZLEVEL) != Z_OK) return 2;
+            if(bw_compress(wb->compressP, &sz, zb->p, zb->l, BW_ZLEVEL) != Z_OK) return 2;
 
             //write the data to disk
             if(fwrite(wb->compressP, sizeof(uint8_t), sz, fp->URL->x.fp) != sz) return 3;

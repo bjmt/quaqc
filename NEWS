@@ -75,8 +75,9 @@ CHANGES IN DEVELOPMENT VERSION
 
 * Added --bigWig to write the read density track as a bigWig, with or
   without the bedGraph (and with the same --bedGraph-* options), using a
-  bundled copy of libBigWig (0.4.11). See INSTALL to link a system-wide
-  libBigWig instead.
+  bundled copy of libBigWig (0.4.11), which compresses with libdeflate when
+  quaqc is built with it. See INSTALL to link a system-wide libBigWig
+  instead.
 
 * Added --quant-frag to count fragments instead of reads with --quant, and
   --mapq-255 to treat MAPQ 255 as a score rather than missing.
