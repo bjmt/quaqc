@@ -45,6 +45,12 @@ quaqc:
 
     make bw_dyn=1 release
 
+Note that a system-wide libBigWig (such as the one quaqc is linked against
+when installed from Bioconda) compresses with zlib at its default level,
+so --bigWig can take roughly twice as long as with the provided copy, which
+uses a lower compression level and libdeflate. The bigWig files contain the
+same data either way and differ only slightly in size.
+
 Finally, curl support is disabled by default. To enable it, use with_curl=1
 if a system-wide shared library is available:
 
