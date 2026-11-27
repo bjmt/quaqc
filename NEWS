@@ -1,5 +1,5 @@
-CHANGES IN DEVELOPMENT VERSION
-------------------------------
+CHANGES IN VERSION 1.8 (2026-11-27)
+-----------------------------------
 
 * quaqc is now considerably faster overall. For a single Arabidopsis ATAC-seq
   sample of 25 M reads with -j 8, a QC run takes 1.8 seconds instead of 10.8,

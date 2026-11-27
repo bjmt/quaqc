@@ -1,4 +1,4 @@
-% QUAQC(1) Version 1.8-dev | quaqc User Manual
+% QUAQC(1) Version 1.8 | quaqc User Manual
 
 # NAME
 
