@@ -158,12 +158,12 @@ accomplished using `samtools` in the following manner during alignment:
 **\--min-qlen**=*INT*
 :   Filter out reads which cover fewer bases on the reference than this value
     for use in the calculation of metrics done after read filtering. The
-    default value is 1.
+    default value is 15.
 
 **\--min-flen**=*INT*
 :   Filter out paired-end reads with a fragment size below this value
     for use in the calculation of metrics done after read filtering. The
-    default value is 1. Note that this argument is effectively ignored
+    default value is 15. Note that this argument is effectively ignored
     when `--use-nomate` is set.
 
 **\--max-qlen**=*INT*
@@ -238,7 +238,10 @@ accomplished using `samtools` in the following manner during alignment:
 :   When resizing reads as described in `--tss-qlen`, shift the 5-prime
     coordinates by +4 bp on the forward strand and -4 bp on the reverse strand.
     These defaults can be changed with `--tn5-fwd` and `--tn5-rev`.
-    This option is ignored when `--tss-qlen` is set to 0.
+    This option has no effect on the TSS pileup when `--tss-qlen` is set to 0.
+    It also shifts the insertion sites used by `--call-peaks` and by the
+    per-cell TSS enrichment of `--sc`, even when `--tss-qlen` is 0, and the
+    same applies when it is set through `--nfr` or `--footprint`.
 
 **\--omit-gc**
 :   Skip GC content metrics. This can shave off a small percentage of the
@@ -293,7 +296,10 @@ accomplished using `samtools` in the following manner during alignment:
 
 **-o** *DIR*, **\--output-dir**=*DIR*
 :   Directory where the QC reports will be saved. By default, these are
-    saved in the same directory as the input BAMs.
+    saved in the same directory as the input BAMs. quaqc stops before
+    processing any sample if two of its output files (from one sample or
+    from samples sharing a name, such as x.bam and x.cram) would have the
+    same path.
 
 **-O** *STR*, **\--output-ext**=*STR*
 :   Filename extension of the QC report, replacing the previous ".bam" of
@@ -330,11 +336,10 @@ accomplished using `samtools` in the following manner during alignment:
 :   Output a BGZF-compressed bedGraph of the alignments passing all filters
     within target regions. The file remains a valid gzip stream readable by
     `gzip -dc`/`zcat`/zlib, and is additionally indexable with
-    `tabix -s 1 -b 2 -e 3 sample.bedGraph.gz`. Only limited memory is used
-    to store bedGraph records which are output on the fly. This means that
-    some consecutive positions with identical scores will sometimes be
-    present as distinct ranges if quaqc ran out of memory to store such
-    records simultaneously.
+    `tabix -s 1 -b 2 -e 3 sample.bedGraph.gz`. Records are written on the
+    fly using little memory, and each range runs until the score changes,
+    so adjacent ranges never share a score. Scaled values (see
+    `--bedGraph-scale`) are written with nine significant digits.
 
 **\--bedGraph-qlen**=*INT*
 :   When outputting the alignments in bedGraph format, they are resized from
@@ -386,7 +391,8 @@ accomplished using `samtools` in the following manner during alignment:
 **\--bed-tn5**
 :   Shift the 5-prime alignment coordinates of each read when generating
     the BED file to account for the transposase offset (+4/-4), as per the
-    `--tss-tn5` option.
+    `--tss-tn5` option. Shifted reads are kept at least 1 bp long and
+    within their sequence, so very short reads still give valid ranges.
 
 **\--bed-dir**
 :   As per the `--keep-dir` option, change the output directory of the 
@@ -399,8 +405,9 @@ accomplished using `samtools` in the following manner during alignment:
 
 **\--frags-out**
 :   Output a fragments file of properly paired reads passing all filters
-    except the duplicate one, in the format used by Cell Ranger and read by
-    `--frags`: `chrom start end barcode count`, sorted by position. Each pair
+    except the duplicate one (judged by the leftmost mate of each pair alone),
+    in the format used by Cell Ranger and read by `--frags`:
+    `chrom start end barcode count`, sorted by position. Each pair
     is counted once, with `count` the number of copies of the fragment within
     its barcode (duplicates included), and the barcode taken from `--sc-tag`
     (or "." when absent). The ends are Tn5-shifted by `--tn5-fwd` and
@@ -438,8 +445,11 @@ accomplished using `samtools` in the following manner during alignment:
     is applied before `--quant-ins`, if that is used.
 
 **\--quant-frag**
-:   Count each fragment once, by its span, instead of each read (single-end
-    reads are counted by their alignment). Cannot be combined with
+:   Count each fragment once, by its span, instead of each read. Proper pairs
+    are counted through their leftmost mate. Single-end reads, reads whose
+    mate is unmapped and pairs which are not properly paired (with
+    `--use-nomate` or `--lenient`) are counted by their own alignment, the
+    latter once through the first mate (R1). Cannot be combined with
     `--quant-ins`.
 
 **\--quant-pn**
@@ -466,17 +476,28 @@ accomplished using `samtools` in the following manner during alignment:
     `macs3 callpeak -g`). The QC pass records one insertion site per passing
     nuclear read (4 bytes each) for peak calling, so the BAM is only read once;
     with `--low-mem` the BAM is instead re-read (twice, one chromosome at a
-    time). When `--peaks` is *not*
-    provided, the called peaks also become the peak set used for the fraction of
-    reads in peaks (FRIP) in the report and JSON. When `--peaks` *is* provided it
-    takes precedence for FRIP and `--quant`, but peaks are still called and
-    written. Finally, since the quant matrix requires a single shared peak set
+    time). The insertion site is the 5-prime end of each read, which, as with
+    `macs3 callpeak` on a BAM, is not Tn5-shifted by default; it is shifted by
+    `--tn5-fwd`/`--tn5-rev` only when `--tss-tn5` is set (which `--nfr` and
+    `--footprint` also do, and which applies even with `--tss-qlen=0`), so
+    adding one of these options moves the called peaks slightly. When `--peaks`
+    is *not* provided, the called peaks also become the peak set used for the
+    fraction of reads in peaks (FRIP) in the report and JSON. In that case a
+    read counts towards FRIP when its insertion site falls inside a called
+    peak, whereas with `--peaks` any overlap between the aligned read and a
+    peak counts, so the two FRIP values are not directly comparable (the
+    insertion-based one is usually lower for the same peaks). When `--peaks` *is*
+    provided it takes precedence for FRIP and `--quant`, but peaks are still
+    called and written. Samples without any passing nuclear reads get empty
+    peak files. Finally, since the quant matrix requires a single shared peak set
     across all samples, combining `--call-peaks` with `--quant` and no `--peaks`
     will skip the quant output (with a warning) while still calling peaks.
 
 **\--peaks-extsize**=*INT*
 :   Size of the window each Tn5 insertion site is extended to when building the
-    pileup, centred on the (Tn5-corrected) insertion. The default value is 150.
+    pileup, centred on the insertion (see `--call-peaks` for when it is
+    Tn5-shifted). Windows are truncated at the ends of a chromosome, as in
+    MACS3. The default value is 150.
 
 **\--peaks-llocal**=*INT*
 :   Size of the large local window used to estimate the local Poisson background.
@@ -519,8 +540,13 @@ accomplished using `samtools` in the following manner during alignment:
 :   In addition to the narrowPeak file, write a BGZF-compressed bedGraph of the
     -log10(q-value) signal over the enriched regions
     (`<sample>.qscore.bedGraph.gz`, again Gzip-readable and tabix-indexable). The
-    track only contains those positions whose q-value clears the FDR floor, with
-    sub-threshold positions omitted. Note that the Poisson upper tail is evaluated
+    track only contains those positions whose -log10(p-value) is at least
+    -log10(`--peaks-qval`), which is the prefilter applied before the q-value
+    correction, and whose q-value is below 1; other positions are omitted. As
+    the q-value is never smaller than the p-value, the track can include
+    q-values that do not pass `--peaks-qval` (typically on the flanks of
+    peaks), so threshold the track again if only FDR-passing positions are
+    wanted. Note that the Poisson upper tail is evaluated
     in log space whenever the linear-space result would underflow (which happens
     for p-values below ~1e-308, in very strong peaks), so that the track stays
     continuous across the double-precision boundary; individual -log10(q-value)
@@ -544,7 +570,8 @@ accomplished using `samtools` in the following manner during alignment:
 :   Read the inputs as fragments files (e.g. `fragments.tsv.gz` from Cell
     Ranger) instead of BAMs: tab-delimited `chrom start end [barcode [count]]`
     lines, 0-based and half-open, sorted by position, and optionally gzipped
-    or bgzipped. Lines starting with `#` are skipped. Each fragment is treated
+    or bgzipped. Lines starting with `#` are skipped, and a `count` above
+    2147483647 is an error. Each fragment is treated
     as a properly paired read pair spanning it, giving one insertion at each
     end, with `count - 1` further pairs flagged as duplicates; the barcode is
     stored in the `--sc-tag` tag, so `--sc` and `-r/-R` work as with BAMs. As
@@ -561,8 +588,9 @@ accomplished using `samtools` in the following manner during alignment:
 **\--frags-tn5**=*FWD,REV*
 :   The Tn5 shift the fragments file was made with (4,5 for Cell Ranger, 4,4
     for `--frags-out`), added back to fragment sizes so that they match those
-    of the original read pairs. Insertion sites are unaffected. The default
-    is 0,0, which uses the fragment sizes as written.
+    of the original read pairs. Insertion sites are unaffected. Each shift
+    must be between 0 and 1000. The default is 0,0, which uses the fragment
+    sizes as written.
 
 **\--chrom-sizes**=*FILE*
 :   Sequence names and lengths for `--frags`, from the first two columns of
@@ -581,6 +609,7 @@ accomplished using `samtools` in the following manner during alignment:
     `tss_enrichment` (requires `--tss`) and `nucleosome_ratio` (mono-nucleosomal
     over nucleosome-free fragments). Unavailable values are written as NA.
     The per-cell TSS enrichment is calculated as in Signac: Tn5 insertions
+    (read 5-prime ends, shifted only when `--tss-tn5` is set)
     within 50 bp of a TSS over those in the outermost 100 bp of the
     `--tss-size` window, per base. This differs from the TSS enrichment in the
     report, so the two are not directly comparable. Reads without the tag are
@@ -608,7 +637,10 @@ accomplished using `samtools` in the following manner during alignment:
     barcodes called as cells), one per line; anything after a tab, comma or
     space is ignored, so CSV files with the barcode in the first column work
     too. Other reads are left out of the filtered stats, outputs and barcode
-    table, as with `-r/-R`, but still count towards the unfiltered stats.
+    table, as with `-r/-R`, but still count towards the unfiltered stats (as
+    blacklisted reads), and reads without a barcode are still reported as
+    such with `--sc`. Library complexity is then calculated within each
+    barcode, as with `--sc`.
     Barcodes must match exactly, including any "-1" suffix, and a warning is
     given if none of them do. Works with BAMs and `--frags`, and does not
     require `--sc`.

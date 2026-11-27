@@ -1485,6 +1485,400 @@ test_sc_whitelist() {
   "$QUAQC" -0 --sc-whitelist "$d/none.txt" "$d/sc.bam" 2>&1 >/dev/null | grep -q "sc-whitelist"
 }
 
+# --- Review fixes ahead of 1.8 ---
+
+test_complexity_frags_out_unchanged() {
+  local d="$1"
+  # The same fragment in two barcodes: only barcode-aware options split them.
+  {
+    chr_header chr1 10000
+    pe_pair a1 chr1  101 50  201 50 42 | _cb A
+    pe_pair b1 chr1  101 50  201 50 42 | _cb B
+    pe_pair a2 chr1 5001 50 5201 50 42 | _cb A
+  } | make_bam "$d/t.bam"
+  printf 'A\nB\n' > "$d/wl.txt"
+  "$QUAQC" -0 --json "$d/a.json" "$d/t.bam" >/dev/null || return 1
+  "$QUAQC" -0 --frags-out --frags-out-dir "$d" --json "$d/b.json" "$d/t.bam" >/dev/null || return 1
+  "$QUAQC" -0 --sc-whitelist "$d/wl.txt" --json "$d/c.json" "$d/t.bam" >/dev/null || return 1
+  local lc="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['library_complexity']['distinct']"
+  assert_eq "plain" "$(jq_get "$d/a.json" "$lc")" "2" || return 1
+  assert_eq "--frags-out" "$(jq_get "$d/b.json" "$lc")" "2" || return 1
+  assert_eq "--sc-whitelist" "$(jq_get "$d/c.json" "$lc")" "3"
+}
+
+test_frags_depth_once() {
+  local d="$1"
+  printf 'chr1\t100\t200\tA\t1\nchr1\t300\t400\tA\t1\nChrM\t100\t300\tA\t1\n' > "$d/f.tsv"
+  printf 'chr1\t1000\nChrM\t1000\n' > "$d/sizes.txt"
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" --json "$d/out.json" "$d/f.tsv" >/dev/null || return 1
+  "$QUAQC" --omit-depth --frags --chrom-sizes "$d/sizes.txt" --output-dir "$d" "$d/f.tsv" >/dev/null || return 1
+  local r="d['quaqc_reports'][0]['report']"
+  assert_eq "sequences" "$(jq_get "$d/out.json" "[s['read_depth_average'] for s in ${r}['sequences']]")" "[0.2, 0.2]" || return 1
+  assert_eq "mito" "$(jq_get "$d/out.json" "${r}['filtered_read_stats']['mitochondrial']['read_depth_average']")" "0.2" || return 1
+  assert_eq "nuclear" "$(jq_get "$d/out.json" "${r}['filtered_read_stats']['nuclear']['depth']['read_depth_average']")" "0.2" || return 1
+  assert_eq "--omit-depth" "$(grep -A6 '^ *Read depth' "$d/f.quaqc.txt" | grep 'Average' | awk '{print $NF}')" "0.200"
+}
+
+test_sc_whitelist_untagged() {
+  local d="$1"
+  {
+    chr_header chr1 5000
+    pe_pair a1 chr1  101 50  201 50 42 | _cb A-1
+    pe_pair b1 chr1 1101 50 1201 50 42 | _cb B-1
+    pe_pair u1 chr1 2101 50 2201 50 42
+    pe_pair u2 chr1 3101 50 3201 50 42
+  } | make_bam "$d/sc.bam"
+  printf 'A-1\n' > "$d/wl.txt"
+  "$QUAQC" -0 --sc --sc-dir "$d" --sc-whitelist "$d/wl.txt" --json "$d/out.json" "$d/sc.bam" >/dev/null || return 1
+  local bc="d['quaqc_reports'][0]['report']['barcodes']"
+  assert_eq "summary" "$(jq_get "$d/out.json" "(${bc}['seen'], ${bc}['reads_without_tag'])")" "(1, 4)"
+}
+
+test_deep_start_groups() {
+  local d="$1"
+  # 300 fragments at one start (past the insertion sort cutoff), shuffled.
+  python3 - "$d/f.tsv" "$d/expected" <<'PY'
+import random, sys
+random.seed(1)
+rows = [(100 + 5 * (i % 60), "BC%d" % (i % 7)) for i in range(300)]
+random.shuffle(rows)
+with open(sys.argv[1], "w") as f:
+    for end, bc in rows: f.write("chr1\t1000\t%d\t%s\t1\n" % (1000 + end, bc))
+counts = {}
+for end, bc in rows: counts[(1000 + end, bc)] = counts.get((1000 + end, bc), 0) + 1
+with open(sys.argv[2], "w") as f:
+    for (end, bc), n in sorted(counts.items()): f.write("chr1\t1000\t%d\t%s\t%d\n" % (end, bc, n))
+PY
+  printf 'chr1\t5000\n' > "$d/sizes.txt"
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" --frags-tn5 4,4 --frags-out --frags-out-dir "$d" --json "$d/out.json" "$d/f.tsv" >/dev/null || return 1
+  assert_eq "fragments file" "$(gzip -dc "$d/f.fragments.tsv.gz" | cksum)" "$(cksum < "$d/expected")" || return 1
+  local lc="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['library_complexity']"
+  assert_eq "complexity" "$(jq_get "$d/out.json" "(${lc}['fragments'], ${lc}['distinct'])")" "(300, $(wc -l < "$d/expected" | tr -d ' '))"
+}
+
+test_frags_many_empty_sequences() {
+  local d="$1"
+  # Sequences without fragments are visited once each after the file ends.
+  python3 -c "import sys; [print('s%d\t1000' % i) for i in range(20000)]" > "$d/sizes.txt"
+  printf 'chr1\t1000\n' >> "$d/sizes.txt"
+  printf 'chr1\t100\t300\tA\t1\n' > "$d/f.tsv"
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" --json "$d/out.json" "$d/f.tsv" >/dev/null || return 1
+  local r="d['quaqc_reports'][0]['report']"
+  assert_eq "sequences" "$(jq_get "$d/out.json" "[(s['name'], s['reads']) for s in ${r}['sequences']]")" "[('chr1', 2)]"
+}
+
+test_peaks_quant_overlap() {
+  local d="$1"
+  printf '1\t1000\t2000\n1\t1000\t2000\n1\t1500\t2500\n2\t100\t200\n' > "$d/p.bed"
+  "$QUAQC" -0 -P "$d/p.bed" --json "$d/a.json" "$TESTDIR/reads.bam" >/dev/null || return 1
+  "$QUAQC" -0 -P "$d/p.bed" --quant "$d/q.tsv" --json "$d/b.json" "$TESTDIR/reads.bam" >/dev/null || return 1
+  local pk="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['peaks']"
+  assert_eq "n" "$(jq_get "$d/b.json" "${pk}['n']")" "$(jq_get "$d/a.json" "${pk}['n']")" || return 1
+  assert_eq "coverage" "$(jq_get "$d/b.json" "${pk}['coverage']")" "$(jq_get "$d/a.json" "${pk}['coverage']")"
+}
+
+test_quant_frag_improper() {
+  local d="$1"
+  # An orphan (mate unmapped) in pkA, a proper pair in pkB, a pair lacking
+  # the proper-pair flag in pkC: each is one fragment.
+  local s; s=$(_seq 50 A)
+  {
+    chr_header chr1 5000
+    printf 'o1\t73\tchr1\t101\t42\t50M\t=\t101\t0\t%s\t*\n' "$s"
+    pe_pair p1 chr1 1101 50 1201 50 42
+    printf 'n1\t97\tchr1\t2101\t42\t50M\t=\t2201\t150\t%s\t*\n' "$s"
+    printf 'n1\t145\tchr1\t2201\t42\t50M\t=\t2101\t-150\t%s\t*\n' "$s"
+  } | make_bam "$d/q.bam"
+  printf 'chr1\t0\t500\tpkA\nchr1\t1000\t1500\tpkB\nchr1\t2000\t2500\tpkC\n' > "$d/pk.bed"
+  "$QUAQC" -0 --use-nomate --peaks "$d/pk.bed" --quant "$d/q.tsv" --quant-frag "$d/q.bam" >/dev/null || return 1
+  assert_eq "counts" "$(cut -f2 "$d/q.tsv" | tail -n +2 | tr '\n' ' ')" "1 1 1 "
+}
+
+test_nested_clips() {
+  local d="$1"
+  local g; g=$(_seq 50 G)
+  {
+    chr_header chr1 1000
+    printf 'c1\t0\tchr1\t101\t42\t10S40M\t*\t0\t0\t%s\t*\n' "$g"
+    printf 'c2\t0\tchr1\t201\t42\t5H10S40M\t*\t0\t0\t%s\t*\n' "$g"
+    printf 'c3\t0\tchr1\t301\t42\t40M10S5H\t*\t0\t0\t%s\t*\n' "$g"
+  } | make_bam "$d/c.bam"
+  "$QUAQC" -0 --json "$d/out.json" "$d/c.bam" >/dev/null || return 1
+  local n="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']"
+  assert_eq "size" "$(jq_get "$d/out.json" "${n}['alignment']['size_average']")" "40.0" || return 1
+  assert_eq "gc" "$(jq_get "$d/out.json" "${n}['gc']['pct_average']")" "100.0"
+}
+
+# --- Regression: --bed-ins aliased an insertion exactly one ring size away ---
+test_bed_ins_ring_size() {
+  local d="$1"
+  local s; s=$(_seq 100 A)
+  # Reverse read spanning [200,1233): its Tn5 insertion is 1228.
+  {
+    chr_header chr1 5000
+    printf 'r1\t16\tchr1\t201\t42\t50M933N50M\t*\t0\t0\t%s\t*\n' "$s"
+    se_read f1 chr1 2001 50 42 0
+  } | make_bam "$d/r.bam"
+  "$QUAQC" -0 --bed --bed-ins --bed-tn5 --bed-dir "$d" "$d/r.bam" >/dev/null || return 1
+  assert_eq "insertions" "$(gzip -dc "$d/r.bed.gz" | tr '\t\n' ' ;')" "chr1 1228 1229;chr1 2004 2005;"
+}
+
+# --- Regression: --bed-ins --bed-tn5 lost insertions before the window ---
+test_bed_ins_short_reverse() {
+  local d="$1"
+  local s; s=$(_seq 28 A)
+  # Reverse read with an 8 bp reference span: its Tn5 insertion (1003) lies
+  # before pos + 4, and used to reappear as a ghost on chr2.
+  {
+    chr_header chr1 5000 chr2 10000
+    printf 'r1\t16\tchr1\t1001\t42\t4M20I4M\t*\t0\t0\t%s\t*\n' "$s"
+    se_read f1 chr2 5001 50 42 0
+    se_read f2 chr2 6001 50 42 0
+  } | make_bam "$d/r.bam"
+  "$QUAQC" -0 --bed --bed-ins --bed-tn5 --bed-dir "$d" "$d/r.bam" >/dev/null || return 1
+  assert_eq "insertions" "$(gzip -dc "$d/r.bed.gz" | tr '\t\n' ' ;')" \
+    "chr1 1003 1004;chr2 5004 5005;chr2 6004 6005;"
+}
+
+# --- Regression: --bedGraph-tn5 truncated short or far-shifted reverse reads ---
+test_bedgraph_tn5_reverse() {
+  local d="$1"
+  {
+    chr_header chr1 5000
+    printf 'r1\t16\tchr1\t1001\t60\t2M\t*\t0\t0\tAA\t*\n'
+  } | make_bam "$d/s.bam"
+  "$QUAQC" -0 -A -B --bedGraph-tn5 --bedGraph-dir "$d" "$d/s.bam" >/dev/null || return 1
+  assert_eq "2 bp read" "$(gzip -dc "$d/s.bedGraph.gz" | tr '\t\n' ' ;')" "chr1 948 1048 1;" || return 1
+  { chr_header chr1 5000; se_read r1 chr1 1001 50 42 16; } | make_bam "$d/l.bam"
+  "$QUAQC" -0 -B --bedGraph-tn5 --tn5-fwd 40 --tn5-rev 40 --bedGraph-dir "$d" "$d/l.bam" >/dev/null || return 1
+  assert_eq "large shifts" "$(gzip -dc "$d/l.bedGraph.gz" | tr '\t\n' ' ;')" "chr1 960 1060 1;"
+}
+
+# --- Regression: --bed --bed-tn5 wrote end < start for short reads ---
+test_bed_tn5_short_reads() {
+  local d="$1"
+  {
+    chr_header chr1 5000
+    printf 'r3\t16\tchr1\t1\t60\t3M\t*\t0\t0\tAAA\t*\n'
+    printf 'r0\t0\tchr1\t801\t60\t2M\t*\t0\t0\tAA\t*\n'
+    printf 'r1\t16\tchr1\t1001\t60\t2M\t*\t0\t0\tAA\t*\n'
+    printf 'r4\t0\tchr1\t4999\t60\t2M\t*\t0\t0\tAA\t*\n'
+  } | make_bam "$d/s.bam"
+  "$QUAQC" -0 -A --bed --bed-tn5 --bed-dir "$d" "$d/s.bam" >/dev/null || return 1
+  assert_eq "intervals" "$(gzip -dc "$d/s.bed.gz" | cut -f1-3 | tr '\t\n' ' ;')" \
+    "chr1 0 1;chr1 804 805;chr1 1000 1001;chr1 4999 5000;"
+}
+
+# --- Regression: bedGraph runs of equal value were split at read starts ---
+test_bedgraph_canonical() {
+  local d="$1"
+  local q
+  for q in 0 100; do
+    mkdir -p "$d/q$q"
+    "$QUAQC" -0 -B --bedGraph-qlen "$q" --bedGraph-dir "$d/q$q" "$TESTDIR/reads.bam" >/dev/null || return 1
+    assert_eq "split runs, qlen $q" "$(gzip -dc "$d/q$q/reads.bedGraph.gz" | \
+      awk '$1 == c && $2 == e && $4 == v {n++} {c = $1; e = $3; v = $4} END {print n + 0}')" "0" || return 1
+  done
+  # Per-base coverage must not change.
+  assert_eq "coverage, qlen 0" "$(gzip -dc "$d/q0/reads.bedGraph.gz" | awk '{s += ($3 - $2) * $4} END {print s}')" "259557" || return 1
+  assert_eq "coverage, qlen 100" "$(gzip -dc "$d/q100/reads.bedGraph.gz" | awk '{s += ($3 - $2) * $4} END {print s}')" "248700"
+}
+
+# --- Regression: rescaled bedGraph values were rounded to 6 digits ---
+test_bedgraph_scale_precision() {
+  local d="$1"
+  mkdir -p "$d/a" "$d/b"
+  "$QUAQC" -0 -B --bedGraph-dir "$d/a" "$TESTDIR/reads.bam" >/dev/null || return 1
+  "$QUAQC" -0 -B --bedGraph-rpm --bedGraph-scale 100 --bedGraph-dir "$d/b" "$TESTDIR/reads.bam" >/dev/null || return 1
+  assert_not_contains <(gzip -dc "$d/b/reads.bedGraph.gz") "e+" || return 1
+  # Every value must be the same multiple of its count.
+  python3 - "$d/a/reads.bedGraph.gz" "$d/b/reads.bedGraph.gz" <<'PY'
+import gzip, sys
+a = [float(l.split('\t')[3]) for l in gzip.open(sys.argv[1], 'rt')]
+b = [float(l.split('\t')[3]) for l in gzip.open(sys.argv[2], 'rt')]
+r = [y / x for x, y in zip(a, b)]
+sys.exit(len(a) != len(b) or max(r) - min(r) > 1e-8 * max(r))
+PY
+}
+
+# --- Command line validation ---
+
+# _timeout secs cmd...: run cmd, with exit status 124 if it takes longer than secs.
+_timeout() {
+  python3 - "$@" <<'PY'
+import subprocess, sys
+try:
+    sys.exit(subprocess.run(sys.argv[2:], timeout=float(sys.argv[1])).returncode)
+except subprocess.TimeoutExpired:
+    sys.exit(124)
+PY
+}
+
+test_options_after_inputs() {
+  local d="$1"
+  cp "$SHARED/basic_pe.bam"   "$d/a.bam";  cp "$SHARED/basic_pe.bam.bai"   "$d/a.bam.bai"
+  cp "$SHARED/mapq_mixed.bam" "$d/b.bam";  cp "$SHARED/mapq_mixed.bam.bai" "$d/b.bam.bai"
+  "$QUAQC" -0 "$d/a.bam" --json "$d/out.json" "$d/b.bam" -c >/dev/null || return 1
+  assert_eq "samples" "$(jq_get "$d/out.json" "[r['sample'] for r in d['quaqc_reports']]")" \
+    "['$d/a.bam', '$d/b.bam']" || return 1
+  assert_eq "args" "$(jq_get "$d/out.json" "d['quaqc_args']")" "-0 --json $d/out.json -c "
+}
+
+test_output_collisions() {
+  local d="$1"
+  mkdir -p "$d/r1" "$d/r2" "$d/out"
+  cp "$SHARED/basic_pe.bam" "$d/r1/x.bam"; cp "$SHARED/basic_pe.bam.bai" "$d/r1/x.bam.bai"
+  cp "$SHARED/basic_pe.bam" "$d/r2/x.bam"; cp "$SHARED/basic_pe.bam.bai" "$d/r2/x.bam.bai"
+  cp "$SHARED/basic_pe.bam" "$d/r1/x.cram"
+  # Same basename sent to one directory, and .bam/.cram stripped to one name.
+  "$QUAQC" -o "$d/out" "$d/r1/x.bam" "$d/r2/x.bam" >/dev/null 2>&1 && return 1
+  [ -e "$d/out/x.quaqc.txt" ] && return 1
+  "$QUAQC" -0 -B --bedGraph-dir "$d/out" "$d/r1/x.bam" "$d/r2/x.bam" >/dev/null 2>&1 && return 1
+  "$QUAQC" "$d/r1/x.bam" "$d/r1/x.cram" >/dev/null 2>&1 && return 1
+  # Two outputs of one sample, including --qscore-ext equal to --peaks-ext.
+  "$QUAQC" -0 --call-peaks --peaks-qscore --qscore-ext .narrowPeak.gz --peaks-dir "$d/out" \
+    "$d/r1/x.bam" >/dev/null 2>&1 && return 1
+  "$QUAQC" -0 -B -e --bedGraph-dir "$d/out" --bed-dir "$d/out/." --bed-ext .bedGraph.gz \
+    "$d/r1/x.bam" >/dev/null 2>&1 && return 1
+  "$QUAQC" -0 -B --bedGraph-dir "$d/out" "$d/r1/x.bam" >/dev/null 2>&1 || return 1
+  return 0
+}
+
+test_nonfinite_numbers() {
+  local d="$1" o
+  for o in --bedGraph-scale=nan --bedGraph-scale=inf --bedGraph-scale=2x --peaks-qval=nan \
+      --peaks-split=nan --peaks-gsize=inf --peaks-gsize=1e30 --max-flen=nan --max-flen=5x; do
+    "$QUAQC" -0 -B --call-peaks --bedGraph-dir "$d" --peaks-dir "$d" "$o" "$SHARED/basic_pe.bam" \
+      >/dev/null 2>&1 && { echo "accepted $o" >&2; return 1; }
+  done
+  "$QUAQC" -0 -B --call-peaks --bedGraph-dir "$d" --peaks-dir "$d" --bedGraph-scale=0.5 \
+    --peaks-gsize=1.2e3 "$SHARED/basic_pe.bam" >/dev/null 2>&1
+}
+
+test_frags_tn5_parse() {
+  local d="$1" o
+  printf 'chr1\t104\t396\t.\t1\n' > "$d/f.tsv"
+  printf 'chr1\t5000\n' > "$d/sizes.txt"
+  for o in 4,5abc 2147483647,1 4 4, ,4; do
+    "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" --frags-tn5 "$o" "$d/f.tsv" \
+      >/dev/null 2>&1 && { echo "accepted $o" >&2; return 1; }
+  done
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" --frags-tn5 4,5 "$d/f.tsv" >/dev/null 2>&1
+}
+
+test_frags_huge_count() {
+  local d="$1"
+  printf 'chr1\t5000\n' > "$d/sizes.txt"
+  printf 'chr1\t100\t300\tA-1\t5000000000000000000\n' > "$d/f.tsv"
+  _timeout 20 "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" "$d/f.tsv" >/dev/null 2>"$d/err"
+  assert_eq "exit status" "$?" "1" || return 1
+  assert_contains "$d/err" "has a count larger than"
+}
+
+test_frags_bare_header() {
+  local d="$1"
+  printf 'chrom\tstart\tend\tbarcode\tcount\nchr1\t100\t200\tA-1\t1\nchr1\t300\t400\tA-1\t1\n' > "$d/f.tsv"
+  "$QUAQC" -0 --frags --json "$d/out.json" "$d/f.tsv" >/dev/null 2>&1 || return 1
+  local g="d['quaqc_reports'][0]['report']['genome_stats']['total']"
+  assert_eq "seq_n" "$(jq_get "$d/out.json" "(${g}['genome_wide']['seq_n'], ${g}['nuclear']['seq_n'])")" "(1, 1)"
+}
+
+test_quant_bad_peaks() {
+  local d="$1"
+  printf 'chr1\t500\t100\n' > "$d/bad.bed"
+  "$QUAQC" -0 --peaks "$d/missing.bed" --quant "$d/q.tsv" "$SHARED/basic_pe.bam" >/dev/null 2>&1
+  assert_eq "missing peaks" "$?" "1" || return 1
+  "$QUAQC" -0 --peaks "$d/bad.bed" --quant "$d/q.tsv" "$SHARED/basic_pe.bam" >/dev/null 2>&1
+  assert_eq "bad peaks" "$?" "1"
+}
+
+test_json_write_fail_frags() {
+  local d="$1" i
+  printf 'chr1\t5000\n' > "$d/sizes.txt"
+  for i in 1 2 3 4; do printf 'chr1\t100\t300\tA-1\t1\n' > "$d/s$i.tsv"; done
+  # Room for the JSON header but not the reports.
+  bash -c "trap '' XFSZ; ulimit -f 4; \"\$@\"" _ "$QUAQC" -0 -c --frags --chrom-sizes "$d/sizes.txt" \
+    --json "$d/out.json" "$d"/s?.tsv >/dev/null 2>"$d/err"
+  assert_eq "exit status" "$?" "1" || return 1
+  assert_contains "$d/err" "Failed to write to JSON for sample '$d/s"
+}
+
+# --- Peak calling regressions ---
+
+# An uncreatable narrowPeak file under -c used to segfault on the first peak.
+test_peaks_out_fail_continue() {
+  local d="$1"
+  mkdir -p "$d/out/reads.narrowPeak.gz"
+  "$QUAQC" -0 -c --call-peaks --peaks-qscore --peaks-dir "$d/out" --json "$d/out.json" \
+    "$TESTDIR/reads.bam" >/dev/null 2>&1
+  assert_eq "exit status" "$?" "0" || return 1
+  assert_eq "called" "$(jq_get "$d/out.json" \
+    "d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['peaks']")" "None"
+}
+
+# FRiP from called peaks must count the cuts in gaps bridged by --peaks-max-gap.
+test_called_frip_bridged_gap() {
+  local d="$1"
+  python3 - <<'PY' | make_bam "$d/se.bam"
+print("@HD\tVN:1.6\tSO:unsorted\n@SQ\tSN:chr1\tLN:200000")
+n = 0
+def rd(pos):
+    global n; n += 1
+    print(f"r{n}\t0\tchr1\t{pos}\t42\t50M\t*\t0\t0\t{'A' * 50}\t*")
+for c in (20000, 20400):
+    for p in range(c - 40, c + 41): rd(p)
+for p in (20150, 20211, 20260): rd(p)
+for p in range(250, 200000, 500): rd(p)
+PY
+  "$QUAQC" -0 --call-peaks --peaks-max-gap 300 --peaks-dir "$d" --json "$d/out.json" \
+    "$d/se.bam" >/dev/null || return 1
+  assert_eq "peak" "$(gzip -dc "$d/se.narrowPeak.gz" | cut -f1-3 | tr '\t' ' ')" "chr1 19895 20503" || return 1
+  # 162 cluster cuts, 3 sparse cuts in the bridged gap and one background cut (of 565)
+  assert_eq "cuts in peak" "$(jq_get "$d/out.json" \
+    "round(d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['peaks']['fraction_of_reads_in_peaks'] * 565)")" "166"
+}
+
+# Pileup windows are truncated at the chromosome start, as at the end.
+test_peaks_chrom_start() {
+  local d="$1"
+  {
+    chr_header chr1 10000
+    # forward cuts at 10 (window [0, 85)), reverse cuts at 9990 (window [9915, 10000))
+    for i in $(seq 1 30); do
+      se_read "f$i" chr1 11 50 42
+      se_read "r$i" chr1 9942 50 42 16
+    done
+  } | make_bam "$d/s.bam"
+  "$QUAQC" -0 --call-peaks --peaks-min-len 1 --peaks-dir "$d" "$d/s.bam" >/dev/null || return 1
+  assert_eq "peaks" "$(gzip -dc "$d/s.narrowPeak.gz" | cut -f1-3 | tr '\t\n' ' ;')" \
+    "chr1 0 85;chr1 9915 10000;"
+}
+
+# Samples without passing nuclear reads still get (empty) peak files.
+test_peaks_empty_sample() {
+  local d="$1"
+  chr_header chr1 5000 | make_bam "$d/empty.bam"
+  chr_header chrM 5000 | make_bam "$d/mito.bam"
+  "$QUAQC" -0 --call-peaks --peaks-qscore --peaks-dir "$d" "$d/empty.bam" "$d/mito.bam" >/dev/null 2>&1 || return 1
+  local f
+  for f in empty.narrowPeak.gz empty.qscore.bedGraph.gz mito.narrowPeak.gz mito.qscore.bedGraph.gz; do
+    assert_file_exists "$d/$f" || return 1
+    assert_eq "$f lines" "$(gzip -dc "$d/$f" | wc -l | tr -d ' ')" "0" || return 1
+  done
+}
+
+test_json_gz_long_field() {
+  local d="$1"
+  cp "$SHARED/basic_pe.bam"     "$d/b.bam"
+  cp "$SHARED/basic_pe.bam.bai" "$d/b.bam.bai"
+  # A title longer than zlib's 8 KB gzprintf buffer used to make -J x.gz fail.
+  local title; title=$(_seq 9000 x)
+  "$QUAQC" -0 -i "$title" --json "$d/out.json.gz" "$d/b.bam" >/dev/null || return 1
+  gzip -dc "$d/out.json.gz" > "$d/out.json" || return 1
+  assert_eq "title length" "$(jq_get "$d/out.json" "len(d['quaqc_run_title'])")" "9000" || return 1
+  assert_eq "reports" "$(jq_get "$d/out.json" "d['quaqc_reports'][0]['status_success']")" "True"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -1635,6 +2029,33 @@ for t in \
   bedgraph_rpm_peaks \
   plain_text_outputs \
   sc_whitelist \
+  complexity_frags_out_unchanged \
+  frags_depth_once \
+  sc_whitelist_untagged \
+  deep_start_groups \
+  frags_many_empty_sequences \
+  peaks_quant_overlap \
+  quant_frag_improper \
+  nested_clips \
+  bed_ins_ring_size \
+  bed_ins_short_reverse \
+  bedgraph_tn5_reverse \
+  bed_tn5_short_reads \
+  bedgraph_canonical \
+  bedgraph_scale_precision \
+  options_after_inputs \
+  output_collisions \
+  nonfinite_numbers \
+  frags_tn5_parse \
+  frags_huge_count \
+  frags_bare_header \
+  quant_bad_peaks \
+  json_write_fail_frags \
+  peaks_out_fail_continue \
+  called_frip_bridged_gap \
+  peaks_chrom_start \
+  peaks_empty_sample \
+  json_gz_long_field \
 ; do
   run_test "$t"
 done

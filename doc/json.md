@@ -18,7 +18,7 @@ created.)
 
 ```json
 {
-  "quaqc_version": "1.7",
+  "quaqc_version": "1.8",
   "quaqc_run_title": "",
   "quaqc_args": "-P peak.bed -T tss.bed --json qc.json reads.bam",
   "quaqc_time_start": "2026-11-26 12:07:56 GMT",
@@ -43,12 +43,13 @@ created.)
 
 These reflect the final settings after any presets (`--fast`, `--lenient`,
 `--nfr` and so on) have been applied. Every value is a number or a boolean,
-except `read_groups_tag` and `sc_tag` (strings), and `peaks_gsize` and
-`chrom_sizes` (which can be null).
+except `read_groups_tag` and `sc_tag` (strings), `chrom_sizes` and
+`sc_whitelist` (file paths, or null when unset), and `peaks_gsize` (a number,
+or null).
 
 | Key | Option |
 | --- | --- |
-| `sample_n` | Number of input BAMs. |
+| `sample_n` | Number of input files (BAMs, or fragments files with `--frags`). |
 | `target_seqs`, `target_seqs_n` | `-n/--target-names` given, and how many names. |
 | `peak_bed`, `peak_bed_n` | `-P/--peaks` given, and how many peaks. |
 | `tss_bed`, `tss_bed_n` | `-T/--tss` given, and how many TSSs. |
@@ -145,7 +146,7 @@ effective genome size). Sequences are split into nuclear, mitochondrial
 | Key | Description |
 | --- | --- |
 | `total.reads`, `total.unmapped`, `total.mapped` | Counts from the BAM index. |
-| `total.blacklisted` | Mapped reads which were not considered: outside the target list, overlapping the blacklist, from another read group, or on a sequence excluded by `-n`. |
+| `total.blacklisted` | Mapped reads which were not considered: outside the target list, overlapping the blacklist, from another read group, without a barcode listed in `--sc-whitelist`, or on a sequence excluded by `-n`. |
 | `effective.mapped_n` | Mapped reads on the sequences considered (including those then excluded by the target list, blacklist or read groups). |
 | `effective.{nuclear,mitochondrial,plastidic}` | For those same reads, split by sequence type: `n`, `duplicated`, `single_end`, `paired_end`, `properly_mated`, `primary_alignments`, `duplicated_primary_alignments`, `non_redundant_fraction` (primary alignments which are not duplicates, out of all primary alignments), `secondary_alignments` and `supplementary_alignments`. |
 
@@ -157,11 +158,11 @@ These are all calculated from the nuclear reads which pass every filter.
 | --- | --- |
 | `alignment` | `passing_filters`, then `size_average`, `size_min`, `size_1st_pctile`, `size_sd`, `size_99th_pctile`, `size_max` and `size_histogram`. The size is that of the aligned part of the read (so soft-clipped bases are not included). |
 | `fragment` | The same keys, for fragment sizes (from the template length of properly paired reads, counted once per pair), plus the size class fractions (`nucleosome_free_fraction`, `mononucleosome_fraction`, `dinucleosome_fraction`, `trinucleosome_fraction`) and `mono_to_nfr_ratio`. |
-| `library_complexity` | `fragments`, `distinct`, `nrf`, `pbc1` and `pbc2`, from fragment positions (duplicate flags are ignored), within each barcode with `--frags` or `--sc`. |
-| `mapq` | `no_mapq_n` (alignments with a MAPQ of 255, i.e. unavailable), then `score_average`, `score_min`, `score_1st_pctile`, `score_sd`, `score_99th_pctile`, `score_max` and `score_histogram`. The scores exclude MAPQ 255, though the histogram includes it. |
+| `library_complexity` | `fragments`, `distinct`, `nrf`, `pbc1` and `pbc2`, from fragment positions (duplicate flags are ignored), within each barcode with `--frags`, `--sc` or `--sc-whitelist`. The ratios are null when their denominator is zero (see below). |
+| `mapq` | `no_mapq_n` (alignments with a MAPQ of 255, i.e. unavailable; always 0 with `--mapq-255`), then `score_average`, `score_min`, `score_1st_pctile`, `score_sd`, `score_99th_pctile`, `score_max` and `score_histogram`. The scores exclude MAPQ 255 unless `--mapq-255` is set, though the histogram includes it. |
 | `depth` | `genome_cov` (fraction of the effective nuclear genome with a depth of at least 1), `read_depth_average`, `depths_min`, `depths_1st_pctile`, `depths_sd`, `depths_99th_pctile`, `depths_max` and `depths_histogram` (positions per depth). |
 | `gc` | `pct_average` (GC content of all aligned bases, as a percentage), then `pct_min`, `pct_1st_pctile`, `pct_sd`, `pct_99th_pctile`, `pct_max` and `pct_histogram` (alignments per GC percentage, rounded to the nearest whole number). |
-| `peaks` | `called` (`true` if the peaks are from `--call-peaks` rather than `-P/--peaks`), `n`, `coverage` (fraction of the effective nuclear genome within peaks) and `fraction_of_reads_in_peaks`. |
+| `peaks` | `called` (`true` if the peaks are from `--call-peaks` rather than `-P/--peaks`; when both are given, FRiP uses the `-P` peaks), `n` (with overlapping peaks merged, even with `--quant`), `coverage` (fraction of the effective nuclear genome within peaks) and `fraction_of_reads_in_peaks`. |
 | `tss` | `n`, `tss_enrichment_score` and `tss_pileup` (read pileup by position relative to the TSS). |
 
 `alignment`, `fragment` and `depth` also have `addn_stats_are_suspect`, which
@@ -180,8 +181,9 @@ population standard deviations. (The GC content SD is taken around
 
 A short summary for each: `alignments_passing_filters`,
 `alignment_size_average`, `read_depth_average` (aligned bases divided by the
-effective size of those sequences), `fragments_passing_filters`,
-`fragment_size_average`, `mapq_score_average` and `gc_pct_average`.
+effective size of those sequences, counting each fragment once with
+`--frags`), `fragments_passing_filters`, `fragment_size_average`,
+`mapq_score_average` and `gc_pct_average`.
 
 ### sequences
 
@@ -197,14 +199,14 @@ in header order:
 | `duplicated` | Reads among `reads` flagged as duplicates. |
 | `passing_filters`, `fragments_passing_filters` | Reads and fragments passing all filters. |
 | `coverage` | Fraction of `effective_size` covered by passing reads (deletions included). |
-| `read_depth_average` | Aligned bases of passing reads over `effective_size`. |
+| `read_depth_average` | Aligned bases of passing reads over `effective_size` (each fragment counted once with `--frags`). |
 
 ### barcodes
 
 With `--sc`: `file` (path of the barcode table), `seen` (barcodes found),
 `written` (barcodes in the table, see `--sc-min-frags`) and
-`reads_without_tag`. The table itself is described under `--sc` in the man
-page.
+`reads_without_tag` (also counted when `--sc-whitelist` leaves them out).
+The table itself is described under `--sc` in the man page.
 
 ## Histograms
 
@@ -230,9 +232,13 @@ position relative to the TSS, from `-(tss_size / 2)` onwards.
 | --- | --- |
 | `report` | The sample could not be processed. |
 | `depth` fields except `genome_cov` | `--omit-depth` or `--fast` was used. `genome_cov` is then calculated from the bases spanned by passing reads (which, unlike the histogram, counts deletions as covered). |
-| `gc` | `--omit-gc` or `--fast` was used. |
-| `peaks` | Neither `-P/--peaks` nor `--call-peaks` was used. |
+| `gc` | `--omit-gc` or `--fast` was used, or the input is fragments files (`--frags`). |
+| `fragment.mono_to_nfr_ratio` | No nucleosome-free fragments passed the filters. |
+| `library_complexity.nrf`, `library_complexity.pbc1` | No fragments were counted. |
+| `library_complexity.pbc2` | No fragment position was seen exactly twice. |
+| `peaks` | Neither `-P/--peaks` nor `--call-peaks` was used, or `--call-peaks` (without `-P`) could not run for this sample because it had no usable nuclear sequence or no passing nuclear reads. |
 | `tss` | `-T/--tss` was not used. |
+| `barcodes` | `--sc` was not used. |
 
 ## Reading the JSON
 

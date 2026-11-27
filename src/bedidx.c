@@ -326,6 +326,26 @@ int bed_n_in_chr(void *_h, const char *chr) {
     return n;
 }
 
+// Intervals left after merging as bed_unify() would, without changing the list.
+int bed_n_merged_in_chr(void *_h, const char *chr) {
+    const reghash_t *h = (const reghash_t*)_h;
+    if (!h) return 0;
+    khint_t k = kh_get(reg, h, chr);
+    if (k == kh_end(h)) return 0;
+    const bed_reglist_t *p = &kh_val(h, k);
+    int n = 0;
+    hts_pos_t end = -1;
+    for (int i = 0; i < p->n; i++) {
+        if (i == 0 || p->a[i].beg > end) {
+            n++;
+            end = p->a[i].end;
+        } else if (p->a[i].end > end) {
+            end = p->a[i].end;
+        }
+    }
+    return n;
+}
+
 int64_t bed_overlap_ret_idx(const void *_h, const char *chr, hts_pos_t beg, hts_pos_t end)
 {
     // -1, not 0: index 0 is a real peak.
@@ -442,22 +462,22 @@ void bed_unify(void *reg_hash) {
     bed_index(reg_hash);
 }
 
-// Calculate the sum of ranges covering a particular sequence.
-// BED coordinates are half open, so I think just (end - beg) is ok for sizes.
+// Calculate the bases covered by ranges on a particular sequence, counting
+// overlaps once (the list is sorted by start but need not be merged).
 hts_pos_t bed_total(void *reg_hash, const char *chr, const hts_pos_t size) {
     reghash_t *h = (reghash_t *)reg_hash;
     if (!h) return 0;
     khint_t k = kh_get(reg, h, chr);
     if (k == kh_end(h)) return 0;
     const bed_reglist_t *p = &kh_val(h, k);
-    hts_pos_t s = 0;
-    for (int i = 0; i < p->n; i++) {
-        if (p->a[i].beg > size) break;
-        if (p->a[i].end > size) {
-            s += size - p->a[i].beg;
-            break;
+    hts_pos_t s = 0, covered = 0;
+    for (int i = 0; i < p->n && p->a[i].beg < size; i++) {
+        const hts_pos_t beg = p->a[i].beg > covered ? p->a[i].beg : covered;
+        const hts_pos_t end = p->a[i].end < size ? p->a[i].end : size;
+        if (end > beg) {
+            s += end - beg;
+            covered = end;
         }
-        s += p->a[i].end - p->a[i].beg;
     }
     return s;
 }

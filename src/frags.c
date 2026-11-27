@@ -134,7 +134,9 @@ static bam_hdr_t *header_from_scan(const char *fn, const params_t *params) {
   while ((ret = bgzf_getline(fp, '\n', &s)) >= 0) {
     if (s.l == 0 || s.s[0] == '#') continue;
     if (split_tabs(s.s, f, 3) < 3) continue;
-    long long end = strtoll(f[2], NULL, 10);
+    // Lines read_line() would skip (e.g. an unprefixed header) add no sequence.
+    long long beg = strtoll(f[1], NULL, 10), end = strtoll(f[2], NULL, 10);
+    if (beg < 0 || end <= beg) continue;
     int absent;
     khint_t k = kh_put(fseq, seen, f[0], &absent);
     if (absent) {
@@ -229,6 +231,11 @@ static void read_line(frags_t *f) {
     f->bc.l = 0;
     if (n >= 4 && fl[3][0] != '\0' && strcmp(fl[3], ".") != 0) kputs(fl[3], &f->bc);
     f->p_count = n >= 5 ? strtoll(fl[4], NULL, 10) : 1;
+    if (f->p_count > MAX_FRAGS_COUNT) {
+      error(f->params->qerr, "Line %"PRId64" of '%s' has a count larger than %d.", f->line_n, f->fn, MAX_FRAGS_COUNT);
+      f->err = true;
+      return;
+    }
     if (f->p_count < 1) f->p_count = 1;
     f->emitted = 0;
     f->pending = true;

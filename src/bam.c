@@ -141,7 +141,7 @@ static inline bool passes_filters(const bam1_t *aln, const hts_pos_t qlen, const
 
 // ENCODE-style NRF/PBC1/PBC2. Keys: (start, end) per PE fragment via its
 // leftmost mate, (start, end, strand) per SE read, plus a barcode hash when
-// barcodes are used (--frags, --sc); they arrive grouped by start.
+// barcodes are used (--frags, --sc, --sc-whitelist); they arrive grouped by start.
 typedef struct { int64_t b; uint64_t h; } cx_key_t;
 
 typedef struct {
@@ -162,16 +162,28 @@ static inline uint64_t bc_hash(const char *s) {
   return h;
 }
 
+static int cmp_cx_key(const void *x, const void *y) {
+  const cx_key_t a = *(const cx_key_t *) x, b = *(const cx_key_t *) y;
+  return cx_lt(a, b) ? -1 : cx_lt(b, a);
+}
+
+// Insertion sort suits the usual small groups; qsort avoids O(n^2) on deep ones.
+#define SMALL_SORT_MAX 32
+
 static inline void cx_flush(cx_group_t *g, globals_t *gl) {
   if (g->n == 1) {
     gl->cx_distinct++; gl->cx_m1++; gl->cx_total++;
     g->n = 0;
     return;
   }
-  for (int64_t i = 1; i < g->n; i++) {
-    const cx_key_t v = g->k[i]; int64_t j = i;
-    while (j > 0 && cx_lt(v, g->k[j - 1])) { g->k[j] = g->k[j - 1]; j--; }
-    g->k[j] = v;
+  if (g->n > SMALL_SORT_MAX) {
+    qsort(g->k, g->n, sizeof(cx_key_t), cmp_cx_key);
+  } else {
+    for (int64_t i = 1; i < g->n; i++) {
+      const cx_key_t v = g->k[i]; int64_t j = i;
+      while (j > 0 && cx_lt(v, g->k[j - 1])) { g->k[j] = g->k[j - 1]; j--; }
+      g->k[j] = v;
+    }
   }
   for (int64_t i = 0, j; i < g->n; i = j) {
     for (j = i + 1; j < g->n && g->k[j].b == g->k[i].b && g->k[j].h == g->k[i].h; j++);
@@ -224,7 +236,9 @@ static hts_pos_t bases_covered(const bam1_t *b) {
     // Does l_qseq exclude intra splices?
     l = b->core.l_qseq;
     int kl, kr;
+    // Soft clips may sit inside hard clips (e.g. 5H10S40M).
     for (kl = 0; kl < n_cigar; kl++) {
+      if (bam_cigar_op(cigar[kl]) == BAM_CHARD_CLIP) continue;
       if (bam_cigar_op(cigar[kl]) == BAM_CSOFT_CLIP) {
         l -= bam_cigar_oplen(cigar[kl]);
       } else {
@@ -232,6 +246,7 @@ static hts_pos_t bases_covered(const bam1_t *b) {
       }
     }
     for (kr = n_cigar-1; kr > kl; kr--) {
+      if (bam_cigar_op(cigar[kr]) == BAM_CHARD_CLIP) continue;
       if (bam_cigar_op(cigar[kr]) == BAM_CSOFT_CLIP) {
         l -= bam_cigar_oplen(cigar[kr]);
       } else {
@@ -376,7 +391,8 @@ static stats_t *init_stats(const int i, const bam_hdr_t *hdr, const params_t *pa
   stats->id = i;
   stats->type = SEQ_NUCL;
   stats->size = hdr->target_len[i];
-  stats->peaks_n = bed_n_in_chr(params->peaks, hdr->target_name[i]);
+  // Merged, as --quant keeps overlapping peaks apart.
+  stats->peaks_n = bed_n_merged_in_chr(params->peaks, hdr->target_name[i]);
   stats->tss_n = bed_n_in_chr(params->tss, hdr->target_name[i]);
   stats->blist_n = bed_n_in_chr(params->blist, hdr->target_name[i]);
   stats->tlist_n = bed_n_in_chr(params->tlist, hdr->target_name[i]);
@@ -430,7 +446,7 @@ static void calc_summary_stats(stats_t *stats, const params_t *params) {
   if (stats->pri_n > 0) {
     stats->nrf = (double) (stats->pri_n - stats->dups_pri_n) / (double) stats->pri_n;
   }
-  stats->avg_cov = (double) stats->filt_n * stats->avg_qlen / (double) stats->actual;
+  stats->avg_cov = (double) stats->depth_total / (double) stats->actual;
   // Bases covered by any read span (deletions included) over the actual size.
   stats->naive_cov = (double) stats->cov / (double) stats->actual;
 }
@@ -590,7 +606,7 @@ static void calc_nucl_shared_stats(stats_t *stats, const globals_t *nucl_shared,
 static void merge_two_stats(stats_t *s, const stats_t *s0) {
 #ifndef NO_STAT_SIZE_CHECK  // Since the check is not portable...
 #ifndef STAT_SIZE
-#define STAT_SIZE 560
+#define STAT_SIZE 568
 #endif
 // If this assert triggers, make sure to update this function!!!
   assert(sizeof(stats_t) == STAT_SIZE);
@@ -622,6 +638,7 @@ static void merge_two_stats(stats_t *s, const stats_t *s0) {
   s->n           += s0->n;
   s->cov         += s0->cov;
   s->qlen_total  += s0->qlen_total;
+  s->depth_total += s0->depth_total;
   s->flen_total  += s0->flen_total;
   s->mapq_total  += s0->mapq_total;
   s->mapq_n      += s0->mapq_n;
@@ -668,7 +685,8 @@ static stats_t *merge_all_stats_by_type(stats_t *seqs, const int n, enum seq_typ
 
 // Fragments are grouped by start (like library complexity) to count copies
 // of the same fragment and barcode; lines come out sorted by start and end.
-typedef struct { int64_t end; size_t bc; } fo_key_t;
+// bc is an offset into names, which can move as it grows; s points to it in a flush.
+typedef struct { int64_t end; size_t bc; const char *s; } fo_key_t;
 
 typedef struct {
   BGZF *f;
@@ -679,20 +697,27 @@ typedef struct {
   kstring_t names;
 } fo_t;
 
-static inline bool fo_lt(const fo_t *o, const fo_key_t x, const fo_key_t y) {
-  return x.end < y.end || (x.end == y.end && strcmp(o->names.s + x.bc, o->names.s + y.bc) < 0);
+static int cmp_fo_key(const void *x, const void *y) {
+  const fo_key_t *a = x, *b = y;
+  if (a->end != b->end) return a->end < b->end ? -1 : 1;
+  return strcmp(a->s, b->s);
 }
 
 static void fo_flush(fo_t *o) {
-  for (int64_t i = 1; i < o->n; i++) {
-    const fo_key_t v = o->k[i]; int64_t j = i;
-    while (j > 0 && fo_lt(o, v, o->k[j - 1])) { o->k[j] = o->k[j - 1]; j--; }
-    o->k[j] = v;
+  for (int64_t i = 0; i < o->n; i++) o->k[i].s = o->names.s + o->k[i].bc;
+  if (o->n > SMALL_SORT_MAX) {
+    qsort(o->k, o->n, sizeof(fo_key_t), cmp_fo_key);
+  } else {
+    for (int64_t i = 1; i < o->n; i++) {
+      const fo_key_t v = o->k[i]; int64_t j = i;
+      while (j > 0 && cmp_fo_key(&v, &o->k[j - 1]) < 0) { o->k[j] = o->k[j - 1]; j--; }
+      o->k[j] = v;
+    }
   }
   const hts_pos_t beg = o->a + o->fwd;
   for (int64_t i = 0, j; i < o->n; i = j) {
-    const char *bc = o->names.s + o->k[i].bc;
-    for (j = i + 1; j < o->n && o->k[j].end == o->k[i].end && strcmp(o->names.s + o->k[j].bc, bc) == 0; j++);
+    const char *bc = o->k[i].s;
+    for (j = i + 1; j < o->n && o->k[j].end == o->k[i].end && strcmp(o->k[j].s, bc) == 0; j++);
     const hts_pos_t end = o->k[i].end - o->rev;
     if (end > beg) {
       bgzf_printf(o->f, "%s\t%"PRId64"\t%"PRId64"\t%s\t%"PRId64"\n", o->chr, (int64_t) beg, (int64_t) end, bc, j - i);
@@ -1017,11 +1042,14 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
   const hts_pos_t bed_tn5_rev = params->bed_tn5 ? params->tn5_rev : 0;
   const hts_pos_t quant_tn5_fwd = params->quant_tn5 ? params->tn5_fwd : 0;
   const hts_pos_t quant_tn5_rev = params->quant_tn5 ? params->tn5_rev : 0;
+  // Not --frags-out alone, which must not change the metrics.
+  const bool cx_bc = params->sc || params->frags || params->sc_wl != NULL;
   int itr_ret, at, gc, n, nucl_n = 0, pltd_n = 0, mito_n = 0, tss_offset;
   int64_t proc_n = 0, quant_peak_index, wl_tagged = 0, wl_hit = 0;
   hts_pos_t qend, qlen, flen, last_start, last_end, tss_qbeg, tss_qend, bg_qbeg0, bg_qbeg, bg_qend;
   hts_pos_t quant_beg, quant_end, bed_qbeg, bed_qend;
   stats_t *stats;
+  int64_t unvisited = 0;
   // Sequences in header order, or for --frags in the order they appear in
   // the file (then any without fragments).
   for (int64_t k = 0, i; k < hdr->n_targets; k++) {
@@ -1032,7 +1060,8 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
       if (t >= 0) {
         i = t;
       } else {
-        for (i = 0; visited[i]; i++);
+        while (visited[unvisited]) unvisited++;
+        i = unvisited;
       }
     } else {
       itr = sam_itr_querys(bam->idx, hdr, hdr->target_name[i]);
@@ -1125,14 +1154,15 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
           wl_tagged++;
           wl_hit += listed;
         }
-        sc_cell_t *cell = sc != NULL && listed ? sc_cell(sc, aln, bc, params) : NULL;
+        // Untagged reads are counted even when the whitelist leaves them out.
+        sc_cell_t *cell = sc != NULL && (listed || bc == NULL) ? sc_cell(sc, aln, bc, params) : NULL;
 
         // Post-filter stats
 
         if (likely(read_is_visible(aln, tlist_c, blist_c, qend, params))) {
           // Library complexity ignores the duplicate filter.
           const bool pass_nodup = passes_filters_core(aln, qlen, params, false);
-          if (stats->type == SEQ_NUCL && pass_nodup) cx_add(&cx, results->nucl_shared, aln, qend, bc_hash(bc));
+          if (stats->type == SEQ_NUCL && pass_nodup) cx_add(&cx, results->nucl_shared, aln, qend, cx_bc ? bc_hash(bc) : 0);
           if (fo.f != NULL && pass_nodup && is_leftmost_mate(aln)) fo_add(&fo, aln, bc);
           if (likely(pass_nodup && (params->use_all || params->use_dups || (aln->core.flag & BAM_FDUP) == 0))) {
             stats->filt_n++; results->r_filt++;
@@ -1157,6 +1187,9 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
             // MAPQ 255 means missing unless --mapq-255.
             if (aln->core.qual < 255 || params->mapq255) { stats->mapq_total += aln->core.qual; stats->mapq_n++; }
             stats->qlen_total += qlen;
+            // A --frags fragment is a pair of reads spanning it; count it once.
+            const bool frag_mate2 = fr != NULL && (aln->core.flag & BAM_FREAD2) != 0;
+            if (!frag_mate2) stats->depth_total += qlen;
 
             at = gc = n = 0;
             if (!params->omit_gc) {
@@ -1222,8 +1255,6 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
                 results->nucl_shared->read_gc[(200 * (int64_t) gc + gc_t) / (2 * gc_t)]++;
               }
               results->nucl_shared->read_sizes[min(qlen, params->qhist_max)]++;
-              // A --frags fragment is a pair of reads spanning it; count it once.
-              const bool frag_mate2 = fr != NULL && (aln->core.flag & BAM_FREAD2) != 0;
               if (!params->omit_depth && !frag_mate2) {
                 add_read_to_depths(aln, qend, depths, results->nucl_shared->depths, params->depth_max);
               }
@@ -1242,8 +1273,8 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
                     bg_qbeg = bg_qend - (params->bg_qlen / 2 + 1);
                     bg_qend = bg_qend + params->bg_qlen / 2;
                   }
-                  bg_qbeg0 = aln->core.pos + bg_tn5_fwd;
-                  bg_qbeg0 = bg_qbeg0 - (params->bg_qlen / 2 + 1);
+                  // A start that is <= bg_qbeg on either strand and grows with pos.
+                  bg_qbeg0 = aln->core.pos + min(bg_tn5_fwd, -bg_tn5_rev) - (params->bg_qlen / 2 + 1);
                   if (params->bg_qlen % 2 == 0) {
                     if (is_pos_strand(aln)) {
                       bg_qend--;
@@ -1259,7 +1290,11 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
               }
               if (bed_f != NULL) {
                 if (params->bed_ins) {
-                  add_insertion_to_bed(bed_f, bed, max(0, aln->core.pos + bed_tn5_fwd), is_pos_strand(aln) ? max(0, min(aln->core.pos + bed_tn5_fwd, hdr->target_len[i])) : max(0, min((qend - 1) - bed_tn5_rev, hdr->target_len[i])), hdr->target_name[i]);
+                  const hts_pos_t last = hdr->target_len[i] - 1;
+                  const hts_pos_t ins = is_pos_strand(aln) ? aln->core.pos + bed_tn5_fwd : (qend - 1) - bed_tn5_rev;
+                  // The window start must be <= the insertion on either strand.
+                  const hts_pos_t ins0 = aln->core.pos + min(bed_tn5_fwd, -bed_tn5_rev);
+                  add_insertion_to_bed(bed_f, bed, max(0, min(ins0, last)), max(0, min(ins, last)), hdr->target_name[i]);
                 } else {
                   bed_qbeg = aln->core.pos;
                   bed_qend = qend;
@@ -1268,6 +1303,9 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
                   } else {
                     bed_qend = max(0, bed_qend - bed_tn5_rev);
                   }
+                  // Shifted short reads must still give a valid interval.
+                  bed_qbeg = min(bed_qbeg, hdr->target_len[i] - 1);
+                  bed_qend = min(max(bed_qend, bed_qbeg + 1), hdr->target_len[i]);
                   write_bed6(bed_f, hdr->target_name[i], aln, bed_qbeg, bed_qend);
                 }
               }
@@ -1278,11 +1316,13 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
                 filt_bam = NULL;
               }
               if (quant != NULL && params->quant_frag) {
-                // Once per fragment by its span (or the read's, if single-end).
+                // Once per fragment by its span, or by the read's own alignment if
+                // single-end, an orphan, or (as R1) from a pair that is not proper.
                 quant_peak_index = -1;
-                if ((aln->core.flag & BAM_FPAIRED) == 0 || is_leftmost_mate(aln)) {
-                  const hts_pos_t fend = fr == NULL && (aln->core.flag & BAM_FPAIRED) != 0 ?
-                    aln->core.pos + llabs(aln->core.isize) : qend;
+                const bool own = (aln->core.flag & BAM_FPAIRED) == 0 || (aln->core.flag & BAM_FMUNMAP) != 0 ||
+                  (!is_proper_mate(aln) && (aln->core.flag & BAM_FREAD1) != 0);
+                if (own || is_leftmost_mate(aln)) {
+                  const hts_pos_t fend = fr == NULL && !own ? aln->core.pos + llabs(aln->core.isize) : qend;
                   quant_beg = max(0, aln->core.pos + quant_tn5_fwd);
                   quant_end = max(quant_beg + 1, fend - quant_tn5_rev);
                   quant_peak_index = bed_chr_overlap_ret_idx(peaks_c, quant_beg, quant_end);

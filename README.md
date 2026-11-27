@@ -122,7 +122,12 @@ is estimated from the genome-wide insertion rate and a `--peaks-llocal` window
 Benjamini-Hochberg q-values using the cutoff set by `--peaks-qval` (0.05 by
 default, as in `macs3 callpeak`). Adding `--peaks-qscore` will additionally
 write a -log10(q) bedGraph track. When `--peaks` is not supplied, the called
-peaks are also used for FRIP in the report. The insertion sites needed for
+peaks are also used for FRIP in the report; note that this FRIP counts the
+reads whose insertion site falls inside a peak, whereas FRIP from `--peaks`
+counts any read overlapping a peak, so the two are not directly comparable.
+Insertion sites are the 5-prime ends of the reads, as with `macs3 callpeak` on
+a BAM, and are only Tn5-shifted when `--tss-tn5` is set (directly or through
+`--nfr` or `--footprint`). The insertion sites needed for
 peak calling are collected during the QC pass, so the BAM is only read once
 (unless `--low-mem` is set, in which case it is re-read one chromosome at a
 time).

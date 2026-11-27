@@ -67,6 +67,8 @@
 // Tn5 shifts: +4/-4 since 1.7 (symmetric for the 9-bp stagger), +4/-5 before.
 #define TN5_FORWARD_SHIFT              4
 #define TN5_REVERSE_SHIFT              4
+#define MAX_FRAGS_TN5               1000
+#define MAX_FRAGS_COUNT       2147483647
 
 // Functions, macros ------------------------------------------------------------
 
@@ -187,6 +189,7 @@ typedef struct stats_t {
   // Post-filter reads stats
   int64_t filt_n, rip_n, frags_n, at, gc, n, cov;
   int64_t qlen_total, flen_total, mapq_total, mapq_n;
+  int64_t depth_total;  // qlen_total, but once per --frags fragment
   // --- End of what matters for merge_two_stats() ---
   // calc_summary_stats()
   double nrf, gc_pct, avg_flen, avg_qlen, avg_mapq;

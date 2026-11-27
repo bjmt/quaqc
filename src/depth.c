@@ -37,6 +37,9 @@ typedef struct depths_t {
   int64_t size;
   int64_t run;
   int64_t *hist;
+  // bedGraph only: the run being written, kept open until its value changes.
+  hts_pos_t seg_beg;
+  int64_t seg_val;
 } depths_t;
 
 #ifdef DEBUG0
@@ -137,27 +140,25 @@ void purge_and_reset_depths(void *depths, int64_t *hist, const int depths_max) {
 #endif
 }
 
-// Write [b->beg, upto) as bedGraph runs, always cutting a run at upto.
+// Write the runs of [b->beg, upto) that end before upto; the last stays open.
 static void flush_bedGraph(BGZF *bgfile, depths_t *b, const hts_pos_t upto, const char *chr) {
   const int64_t mask = b->size - 1;
   const hts_pos_t lim = min(upto, b->end + 1);
   const size_t chr_len = strlen(chr);
-  int64_t run = b->run, seg_val = run;
-  hts_pos_t seg_beg = b->beg, i = b->beg;
-  for (int64_t j; i < lim; i++) {
+  int64_t run = b->run;
+  for (int64_t j, i = b->beg; i < lim; i++) {
     j = i & mask;
     if (b->hist[j] != 0) {
-      if (i > seg_beg && seg_val != 0) {
-        bgzf_write_bedgraph(bgfile, chr, chr_len, seg_beg, i, seg_val);
-      }
       run += b->hist[j];
       b->hist[j] = 0;
-      seg_beg = i;
-      seg_val = run;
+      if (run != b->seg_val) {
+        if (i > b->seg_beg && b->seg_val != 0) {
+          bgzf_write_bedgraph(bgfile, chr, chr_len, b->seg_beg, i, b->seg_val);
+        }
+        b->seg_beg = i;
+        b->seg_val = run;
+      }
     }
-  }
-  if (lim > seg_beg && seg_val != 0) {
-    bgzf_write_bedgraph(bgfile, chr, chr_len, seg_beg, lim, seg_val);
   }
   b->run = run;
   b->beg = upto;
@@ -166,12 +167,18 @@ static void flush_bedGraph(BGZF *bgfile, depths_t *b, const hts_pos_t upto, cons
 void purge_and_reset_bedGraph(BGZF *bgfile, void *bedGraph, const char *chr) {
   depths_t *b = (depths_t *) bedGraph;
   if (b->end > b->beg) flush_bedGraph(bgfile, b, b->end, chr);
+  // Every read ends by b->end, so the open run does too.
+  if (b->end > b->seg_beg && b->seg_val != 0) {
+    bgzf_write_bedgraph(bgfile, chr, strlen(chr), b->seg_beg, b->end, b->seg_val);
+  }
   for (int64_t i = 0; i < b->size; i++) {
     b->hist[i] = 0;
   }
   b->run = 0;
   b->beg = 0;
   b->end = -1;
+  b->seg_beg = 0;
+  b->seg_val = 0;
 }
 
 void purge_and_reset_bed(BGZF *bedfile, void *bed, const char *chr) {
@@ -181,8 +188,10 @@ void purge_and_reset_bed(BGZF *bedfile, void *bed, const char *chr) {
     j = i & (b->size - 1);
     if (b->hist[j] != 0) {
       bgzf_write_bed3(bedfile, chr, chr_len, i, i + 1, b->hist[j]);
-      b->hist[j] = 0;
     }
+  }
+  for (int64_t i = 0; i < b->size; i++) {
+    b->hist[i] = 0;
   }
   b->beg = 0;
   b->end = -1;
@@ -195,7 +204,7 @@ void add_read_to_bedGraph(BGZF *bgfile, void *bedGraph, const hts_pos_t qbeg0, h
     b->end = qend;
   }
   if (qbeg0 > b->beg) flush_bedGraph(bgfile, b, qbeg0, chr);
-  // Only reads shorter than the Tn5 shifts can start before the window.
+  // A safety net only, as callers keep qbeg0 <= qbeg.
   if (qbeg < b->beg) qbeg = b->beg;
   if (qend <= qbeg) return;
   // The window must hold [b->beg, qend].
@@ -211,7 +220,6 @@ void add_insertion_to_bed(BGZF *bedfile, void *bed, const hts_pos_t qbeg0, const
     b->beg = qbeg0;
     b->end = insertion + 1;
   }
-  if (insertion - qbeg0 > b->size) grow_depths(b, insertion - qbeg0);
   if (qbeg0 > b->beg) {
     const size_t chr_len = strlen(chr);
     for (int64_t j, i = b->beg; i < qbeg0; i++) {
@@ -223,6 +231,8 @@ void add_insertion_to_bed(BGZF *bedfile, void *bed, const hts_pos_t qbeg0, const
     }
     b->beg = qbeg0;
   }
+  // The window must hold [b->beg, insertion]; callers keep qbeg0 <= insertion.
+  if (insertion - b->beg >= b->size) grow_depths(b, insertion - b->beg + 1);
   if ((insertion+1) > b->end) b->end = insertion + 1;
   b->hist[insertion & (b->size - 1)]++;
 }

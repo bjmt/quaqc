@@ -36,6 +36,7 @@
 
 #include <errno.h>
 #include <limits.h>
+#include <math.h>
 #include <stdio.h>
 #include <stdbool.h>
 #include <stdlib.h>
@@ -386,8 +387,8 @@ static void help(void) {
     "     --peaks-min-len  INT   Minimum peak length. [--peaks-extsize]\n"
     "     --peaks-max-gap  INT   Max gap to merge peaks. [%d]\n"
     "     --peaks-split    FRAC  Split a peak at the valley between two local\n"
-    "                            maxima whose lower summit is >FRAC times the\n"
-    "                            valley pileup. 0<FRAC<1. Off by default.\n"
+    "                            maxima when the valley pileup is <FRAC times\n"
+    "                            the lower summit. 0<FRAC<1. Off by default.\n"
     "     --peaks-qscore         Also write a -log10(q) bedGraph track.\n"
     "     --peaks-dir      DIR   Output directory for peak files.\n"
     "     --peaks-ext      STR   Filename extension for narrowPeak. [%s]\n"
@@ -438,24 +439,23 @@ static void help(void) {
 
 // Utilities ------------------------------------------------------------ 
 
-// This allows the use of scientific notation, which atoi cannot handle.
-static int parse_num(const char *str) {
-  errno = 0;
-  double num = strtod(str, NULL);
-  if (errno == ERANGE || num > (double)INT_MAX) {
-    quit("Parameter value '%s' is too large to be parsed as an integer.", str);
-  }
-  return (int)num;
-}
-
 static double parse_dbl(const char *str) {
   errno = 0;
   char *end = NULL;
   double num = strtod(str, &end);
-  if (errno == ERANGE || end == str) {
-    quit("Could not parse '%s' as a number.", str);
+  if (errno == ERANGE || end == str || *end != '\0' || !isfinite(num)) {
+    quit("Could not parse '%s' as a finite number.", str);
   }
   return num;
+}
+
+// This allows the use of scientific notation, which atoi cannot handle.
+static int parse_num(const char *str) {
+  double num = parse_dbl(str);
+  if (num > (double)INT_MAX || num < (double)INT_MIN) {
+    quit("Parameter value '%s' is too large to be parsed as an integer.", str);
+  }
+  return (int)num;
 }
 
 static void check_inputs(char **files, const int n) {
@@ -619,6 +619,34 @@ static void *read_file_and_hash(const char *fn, int *n, int *dups, const bool fi
 // params_t ----------------------------------------------------------------------
 
 static params_t *params; // quaqc_thread_handler() needs to be able to see this globally
+
+typedef struct { const char *p; int i; } argp_t;
+
+static int cmp_argp(const void *a, const void *b) {
+  const uintptr_t x = (uintptr_t) ((const argp_t *) a)->p, y = (uintptr_t) ((const argp_t *) b)->p;
+  return x < y ? -1 : x > y;
+}
+
+// getopt_long() permutes argv, so put the clone (whose strings it has not
+// modified) in the same order. orig holds the argv pointers before parsing.
+static void permute_argv_clone(params_t *params, char **orig, char **argv, const int argc) {
+  argp_t *idx = alloc(sizeof(argp_t) * argc);
+  char **sorted = alloc(sizeof(char *) * (argc + 1));
+  for (int i = 0; i < argc; i++) {
+    idx[i].p = orig[i];
+    idx[i].i = i;
+  }
+  qsort(idx, argc, sizeof(argp_t), cmp_argp);
+  for (int i = 0; i < argc; i++) {
+    argp_t key = { argv[i], 0 };
+    argp_t *hit = bsearch(&key, idx, argc, sizeof(argp_t), cmp_argp);
+    if (hit == NULL) quit("Failed to parse the command line.");
+    sorted[i] = params->argv[hit->i];
+  }
+  free(params->argv);
+  params->argv = sorted;
+  free(idx);
+}
 
 static params_t *init_params(int argc, char **argv) {
   char **argv_clone = alloc((argc + 1) * sizeof(char *));
@@ -878,12 +906,12 @@ loop_end:
       pthread_mutex_lock(&json_lock);
       if (results[my_tid]->success) {
         if (append_json_result(sample, results[my_tid], params)) {
-          error(params->qerr, "Failed to write to JSON for sample '%s'", bam->fn);
+          error(params->qerr, "Failed to write to JSON for sample '%s'", sample);
           // TODO: Should I give up on creating the JSON and set params->json = NULL? Or quit even if -c is set?
         }
       } else {
         if (append_json_fail(sample)) {
-          error(params->qerr, "Failed to write to JSON for sample '%s'", bam->fn);
+          error(params->qerr, "Failed to write to JSON for sample '%s'", sample);
         }
       }
       pthread_mutex_unlock(&json_lock);
@@ -910,6 +938,8 @@ static int quaqc_main(int argc, char *argv[]) {
   int pltd_n = -1, mito_n = -1, tseqs_n, trg_n;
   params = init_params(argc, argv);
   char *peak_bed = NULL;
+  char **argv_orig = alloc(sizeof(char *) * argc);
+  memcpy(argv_orig, argv, sizeof(char *) * argc);
 
   int opt, mapq_tmp, d;
   while ((opt = getopt_long(argc, argv, opts_short, opts_long, NULL)) != -1) {
@@ -1327,12 +1357,19 @@ static int quaqc_main(int argc, char *argv[]) {
       case FRAGS_OUT:
         params->frags_out = true;
         break;
-      case FRAGS_TN5:
-        if (sscanf(optarg, "%d,%d", &params->frags_tn5_fwd, &params->frags_tn5_rev) != 2 ||
-            params->frags_tn5_fwd < 0 || params->frags_tn5_rev < 0) {
-          quit("--frags-tn5 must be two non-negative integers, e.g. 4,5.");
+      case FRAGS_TN5: {
+        char *e1, *e2 = NULL;
+        errno = 0;
+        long fwd = strtol(optarg, &e1, 10), rev = -1;
+        if (e1 != optarg && *e1 == ',') rev = strtol(e1 + 1, &e2, 10);
+        if (errno || e2 == NULL || e2 == e1 + 1 || *e2 != '\0' ||
+            fwd < 0 || rev < 0 || fwd > MAX_FRAGS_TN5 || rev > MAX_FRAGS_TN5) {
+          quit("--frags-tn5 must be two integers from 0 to %d, e.g. 4,5.", MAX_FRAGS_TN5);
         }
+        params->frags_tn5_fwd = (int) fwd;
+        params->frags_tn5_rev = (int) rev;
         break;
+      }
       case FRAGS_OUT_DIR:
         params->frags_out_dir = optarg;
         if (!check_dir(params->frags_out_dir)) {
@@ -1351,7 +1388,7 @@ static int quaqc_main(int argc, char *argv[]) {
         break;
       case BG_SCALE:
         params->bg_scale = parse_dbl(optarg);
-        if (params->bg_scale <= 0.0) quit("--bedGraph-scale must be a positive number.");
+        if (!(params->bg_scale > 0.0)) quit("--bedGraph-scale must be a positive number.");
         break;
       case BG_RPM:
         params->bg_rpm = true;
@@ -1503,8 +1540,8 @@ static int quaqc_main(int argc, char *argv[]) {
           quit("--peaks-gsize has already been set.");
         }
         double gs = parse_dbl(optarg);   // accepts e.g. 1.2e8
-        if (gs < 1.0) {
-          quit("--peaks-gsize must be a positive value.");
+        if (gs < 1.0 || gs >= 0x1p63) {
+          quit("--peaks-gsize must be a positive value below 9.2e18.");
         }
         params->peaks_gsize = (int64_t) gs;
         break;
@@ -1646,6 +1683,9 @@ static int quaqc_main(int argc, char *argv[]) {
     }
   }
 
+  permute_argv_clone(params, argv_orig, argv, argc);
+  free(argv_orig);
+
   if (optind == argc) quit("Missing input BAMs.");
   params->flag_n = optind - 1;
   sample_count = argc - optind;
@@ -1677,6 +1717,9 @@ static int quaqc_main(int argc, char *argv[]) {
       }
     }
     params->peaks = bed_read(peak_bed, quant);
+    if (params->peaks == NULL) {
+      quit("Failed to read --peaks.");
+    }
     params->peaks_n = bed_n(params->peaks);
     alloc_quant_counts(quant);
   } else if (peak_bed != NULL) {
@@ -1808,7 +1851,8 @@ static int quaqc_main(int argc, char *argv[]) {
     params->tss_qlen = 0;
   }
 
-  if (params->tn5_shift && params->tss_qlen == 0) {
+  // The shift still applies to --call-peaks and per-cell insertion sites.
+  if (params->tn5_shift && params->tss_qlen == 0 && !params->call_peaks && !params->sc) {
     msg("Warning: --tss-tn5 is ignored when --tss-qlen=0.\n");
   }
 
@@ -1860,6 +1904,7 @@ static int quaqc_main(int argc, char *argv[]) {
 
   // Before init_json(), so a bad input does not leave a truncated JSON file.
   check_inputs(argv + optind, sample_count);
+  check_output_paths(argv + optind, sample_count, params);
 
   time_t time_start = time(NULL);
 

@@ -186,12 +186,12 @@ uniquely mapped reads).
 \f[B]\-\-min\-qlen\f[R]=\f[I]INT\f[R]
 Filter out reads which cover fewer bases on the reference than this
 value for use in the calculation of metrics done after read filtering.
-The default value is 1.
+The default value is 15.
 .TP
 \f[B]\-\-min\-flen\f[R]=\f[I]INT\f[R]
 Filter out paired\-end reads with a fragment size below this value for
 use in the calculation of metrics done after read filtering.
-The default value is 1.
+The default value is 15.
 Note that this argument is effectively ignored when
 \f[CR]\-\-use\-nomate\f[R] is set.
 .TP
@@ -276,7 +276,12 @@ When resizing reads as described in \f[CR]\-\-tss\-qlen\f[R], shift the
 reverse strand.
 These defaults can be changed with \f[CR]\-\-tn5\-fwd\f[R] and
 \f[CR]\-\-tn5\-rev\f[R].
-This option is ignored when \f[CR]\-\-tss\-qlen\f[R] is set to 0.
+This option has no effect on the TSS pileup when
+\f[CR]\-\-tss\-qlen\f[R] is set to 0.
+It also shifts the insertion sites used by \f[CR]\-\-call\-peaks\f[R]
+and by the per\-cell TSS enrichment of \f[CR]\-\-sc\f[R], even when
+\f[CR]\-\-tss\-qlen\f[R] is 0, and the same applies when it is set
+through \f[CR]\-\-nfr\f[R] or \f[CR]\-\-footprint\f[R].
 .TP
 \f[B]\-\-omit\-gc\f[R]
 Skip GC content metrics.
@@ -344,6 +349,9 @@ is used for generating the pileup (which is normally generated from
 \f[B]\-o\f[R] \f[I]DIR\f[R], \f[B]\-\-output\-dir\f[R]=\f[I]DIR\f[R]
 Directory where the QC reports will be saved.
 By default, these are saved in the same directory as the input BAMs.
+quaqc stops before processing any sample if two of its output files
+(from one sample or from samples sharing a name, such as x.bam and
+x.cram) would have the same path.
 .TP
 \f[B]\-O\f[R] \f[I]STR\f[R], \f[B]\-\-output\-ext\f[R]=\f[I]STR\f[R]
 Filename extension of the QC report, replacing the previous
@@ -388,11 +396,10 @@ within target regions.
 The file remains a valid gzip stream readable by
 \f[CR]gzip \-dc\f[R]/\f[CR]zcat\f[R]/zlib, and is additionally indexable
 with \f[CR]tabix \-s 1 \-b 2 \-e 3 sample.bedGraph.gz\f[R].
-Only limited memory is used to store bedGraph records which are output
-on the fly.
-This means that some consecutive positions with identical scores will
-sometimes be present as distinct ranges if quaqc ran out of memory to
-store such records simultaneously.
+Records are written on the fly using little memory, and each range runs
+until the score changes, so adjacent ranges never share a score.
+Scaled values (see \f[CR]\-\-bedGraph\-scale\f[R]) are written with nine
+significant digits.
 .TP
 \f[B]\-\-bedGraph\-qlen\f[R]=\f[I]INT\f[R]
 When outputting the alignments in bedGraph format, they are resized from
@@ -452,6 +459,8 @@ coordinates will not match the original order of alignments in the BAM.
 Shift the 5\-prime alignment coordinates of each read when generating
 the BED file to account for the transposase offset (+4/\-4), as per the
 \f[CR]\-\-tss\-tn5\f[R] option.
+Shifted reads are kept at least 1 bp long and within their sequence, so
+very short reads still give valid ranges.
 .TP
 \f[B]\-\-bed\-dir\f[R]
 As per the \f[CR]\-\-keep\-dir\f[R] option, change the output directory
@@ -465,7 +474,8 @@ text file instead.
 .TP
 \f[B]\-\-frags\-out\f[R]
 Output a fragments file of properly paired reads passing all filters
-except the duplicate one, in the format used by Cell Ranger and read by
+except the duplicate one (judged by the leftmost mate of each pair
+alone), in the format used by Cell Ranger and read by
 \f[CR]\-\-frags\f[R]: \f[CR]chrom start end barcode count\f[R], sorted
 by position.
 Each pair is counted once, with \f[CR]count\f[R] the number of copies of
@@ -512,8 +522,12 @@ This option is applied before \f[CR]\-\-quant\-ins\f[R], if that is
 used.
 .TP
 \f[B]\-\-quant\-frag\f[R]
-Count each fragment once, by its span, instead of each read (single\-end
-reads are counted by their alignment).
+Count each fragment once, by its span, instead of each read.
+Proper pairs are counted through their leftmost mate.
+Single\-end reads, reads whose mate is unmapped and pairs which are not
+properly paired (with \f[CR]\-\-use\-nomate\f[R] or
+\f[CR]\-\-lenient\f[R]) are counted by their own alignment, the latter
+once through the first mate (R1).
 Cannot be combined with \f[CR]\-\-quant\-ins\f[R].
 .TP
 \f[B]\-\-quant\-pn\f[R]
@@ -546,11 +560,24 @@ The QC pass records one insertion site per passing nuclear read (4 bytes
 each) for peak calling, so the BAM is only read once; with
 \f[CR]\-\-low\-mem\f[R] the BAM is instead re\-read (twice, one
 chromosome at a time).
+The insertion site is the 5\-prime end of each read, which, as with
+\f[CR]macs3 callpeak\f[R] on a BAM, is not Tn5\-shifted by default; it
+is shifted by \f[CR]\-\-tn5\-fwd\f[R]/\f[CR]\-\-tn5\-rev\f[R] only when
+\f[CR]\-\-tss\-tn5\f[R] is set (which \f[CR]\-\-nfr\f[R] and
+\f[CR]\-\-footprint\f[R] also do, and which applies even with
+\f[CR]\-\-tss\-qlen=0\f[R]), so adding one of these options moves the
+called peaks slightly.
 When \f[CR]\-\-peaks\f[R] is \f[I]not\f[R] provided, the called peaks
 also become the peak set used for the fraction of reads in peaks (FRIP)
 in the report and JSON.
+In that case a read counts towards FRIP when its insertion site falls
+inside a called peak, whereas with \f[CR]\-\-peaks\f[R] any overlap
+between the aligned read and a peak counts, so the two FRIP values are
+not directly comparable (the insertion\-based one is usually lower for
+the same peaks).
 When \f[CR]\-\-peaks\f[R] \f[I]is\f[R] provided it takes precedence for
 FRIP and \f[CR]\-\-quant\f[R], but peaks are still called and written.
+Samples without any passing nuclear reads get empty peak files.
 Finally, since the quant matrix requires a single shared peak set across
 all samples, combining \f[CR]\-\-call\-peaks\f[R] with
 \f[CR]\-\-quant\f[R] and no \f[CR]\-\-peaks\f[R] will skip the quant
@@ -558,7 +585,9 @@ output (with a warning) while still calling peaks.
 .TP
 \f[B]\-\-peaks\-extsize\f[R]=\f[I]INT\f[R]
 Size of the window each Tn5 insertion site is extended to when building
-the pileup, centred on the (Tn5\-corrected) insertion.
+the pileup, centred on the insertion (see \f[CR]\-\-call\-peaks\f[R] for
+when it is Tn5\-shifted).
+Windows are truncated at the ends of a chromosome, as in MACS3.
 The default value is 150.
 .TP
 \f[B]\-\-peaks\-llocal\f[R]=\f[I]INT\f[R]
@@ -611,8 +640,14 @@ In addition to the narrowPeak file, write a BGZF\-compressed bedGraph of
 the \-log10(q\-value) signal over the enriched regions
 (\f[CR]<sample>.qscore.bedGraph.gz\f[R], again Gzip\-readable and
 tabix\-indexable).
-The track only contains those positions whose q\-value clears the FDR
-floor, with sub\-threshold positions omitted.
+The track only contains those positions whose \-log10(p\-value) is at
+least \-log10(\f[CR]\-\-peaks\-qval\f[R]), which is the prefilter
+applied before the q\-value correction, and whose q\-value is below 1;
+other positions are omitted.
+As the q\-value is never smaller than the p\-value, the track can
+include q\-values that do not pass \f[CR]\-\-peaks\-qval\f[R] (typically
+on the flanks of peaks), so threshold the track again if only
+FDR\-passing positions are wanted.
 Note that the Poisson upper tail is evaluated in log space whenever the
 linear\-space result would underflow (which happens for p\-values below
 \[ti]1e\-308, in very strong peaks), so that the track stays continuous
@@ -640,7 +675,8 @@ Read the inputs as fragments files (e.g.\ \f[CR]fragments.tsv.gz\f[R]
 from Cell Ranger) instead of BAMs: tab\-delimited
 \f[CR]chrom start end [barcode [count]]\f[R] lines, 0\-based and
 half\-open, sorted by position, and optionally gzipped or bgzipped.
-Lines starting with \f[CR]#\f[R] are skipped.
+Lines starting with \f[CR]#\f[R] are skipped, and a \f[CR]count\f[R]
+above 2147483647 is an error.
 Each fragment is treated as a properly paired read pair spanning it,
 giving one insertion at each end, with \f[CR]count \- 1\f[R] further
 pairs flagged as duplicates; the barcode is stored in the
@@ -664,6 +700,7 @@ The Tn5 shift the fragments file was made with (4,5 for Cell Ranger, 4,4
 for \f[CR]\-\-frags\-out\f[R]), added back to fragment sizes so that
 they match those of the original read pairs.
 Insertion sites are unaffected.
+Each shift must be between 0 and 1000.
 The default is 0,0, which uses the fragment sizes as written.
 .TP
 \f[B]\-\-chrom\-sizes\f[R]=\f[I]FILE\f[R]
@@ -689,6 +726,7 @@ outside \f[CR]\-\-target\-list\f[R] or inside \f[CR]\-\-blacklist\f[R]),
 fragments).
 Unavailable values are written as NA.
 The per\-cell TSS enrichment is calculated as in Signac: Tn5 insertions
+(read 5\-prime ends, shifted only when \f[CR]\-\-tss\-tn5\f[R] is set)
 within 50 bp of a TSS over those in the outermost 100 bp of the
 \f[CR]\-\-tss\-size\f[R] window, per base.
 This differs from the TSS enrichment in the report, so the two are not
@@ -722,7 +760,10 @@ tab, comma or space is ignored, so CSV files with the barcode in the
 first column work too.
 Other reads are left out of the filtered stats, outputs and barcode
 table, as with \f[CR]\-r/\-R\f[R], but still count towards the
-unfiltered stats.
+unfiltered stats (as blacklisted reads), and reads without a barcode are
+still reported as such with \f[CR]\-\-sc\f[R].
+Library complexity is then calculated within each barcode, as with
+\f[CR]\-\-sc\f[R].
 Barcodes must match exactly, including any \[lq]\-1\[rq] suffix, and a
 warning is given if none of them do.
 Works with BAMs and \f[CR]\-\-frags\f[R], and does not require

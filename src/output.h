@@ -48,4 +48,6 @@ BGZF *init_qscore_f(const char *fn, const params_t *params);
 
 void write_quant_table(const params_t *params, const quant_t *quant);
 
+void check_output_paths(char **files, const int n, const params_t *params);
+
 #endif

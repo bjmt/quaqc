@@ -60,7 +60,6 @@ typedef struct {
   int       tid;
   hts_pos_t beg, end;
   int64_t   pileup;
-  int64_t   raw;       // # insertion sites with cut in [beg, end)
   double    lambda;
   double    pscore;    // -log10 p
   double    qscore;    // filled after Benjamini-Hochberg
@@ -234,13 +233,14 @@ KHASH_MAP_INIT_INT64(pscore, double)
 
 // --- Pass B: score one nuclear chromosome ----------------------------------------
 
-// Sweep event positions, each monotone in the cut site.
+// Sweep event positions, each monotone in the cut site. Windows are truncated
+// (not shifted) at either chromosome end, as in MACS3.
 static inline hts_pos_t ev_pile_beg(const hts_pos_t c, const hts_pos_t hext) {
   return c - hext < 0 ? 0 : c - hext;
 }
 static inline hts_pos_t ev_pile_end(const hts_pos_t c, const hts_pos_t hext,
     const hts_pos_t ext, const hts_pos_t seqlen) {
-  const hts_pos_t e = ev_pile_beg(c, hext) + ext;
+  const hts_pos_t e = c - hext + ext;
   return e > seqlen ? seqlen : e;
 }
 static inline hts_pos_t ev_lloc_beg(const hts_pos_t c, const hts_pos_t hL) {
@@ -468,21 +468,23 @@ static inline int64_t seg_first_overlap(const seg_t *segs, int64_t s,
 // Forward declaration: emit a single peak (no sub-splitting).
 static void emit_peak(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     const char *label, const seg_t *segs, const int64_t s,
-    const int64_t chr_end, const hts_pos_t pbeg, const hts_pos_t pend,
+    const int64_t chr_end, const hts_pos_t *cuts, const int64_t n_cuts,
+    const hts_pos_t pbeg, const hts_pos_t pend,
     const hts_pos_t min_len, int64_t *n_peaks, int64_t *rip, int64_t *peak_bp);
 
 // Split a peak at the valley between adjacent pileup maxima when
 // valley < split_prom * min(left, right); split_prom <= 0 disables it.
 static void emit_peak_split(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     const char *label, const seg_t *segs, const int64_t s,
-    const int64_t chr_end, const hts_pos_t pbeg, const hts_pos_t pend,
+    const int64_t chr_end, const hts_pos_t *cuts, const int64_t n_cuts,
+    const hts_pos_t pbeg, const hts_pos_t pend,
     const hts_pos_t min_len, const double split_prom, split_scratch_t *sc,
     int64_t *n_peaks, int64_t *rip, int64_t *peak_bp) {
 
   // Too short to give two subpeaks of min_len.
   if (split_prom <= 0.0 || pend - pbeg < 2 * min_len) {
-    emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, pbeg, pend,
-        min_len, n_peaks, rip, peak_bp);
+    emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, cuts, n_cuts,
+        pbeg, pend, min_len, n_peaks, rip, peak_bp);
     return;
   }
 
@@ -493,8 +495,8 @@ static void emit_peak_split(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     n_parts++;
   }
   if (n_parts < 3) {
-    emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, pbeg, pend,
-        min_len, n_peaks, rip, peak_bp);
+    emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, cuts, n_cuts,
+        pbeg, pend, min_len, n_peaks, rip, peak_bp);
     return;
   }
   scratch_reserve(sc, n_parts, n_parts);    // upper-bound nmax by n_parts
@@ -516,8 +518,8 @@ static void emit_peak_split(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     if (is_max) maxima[nmax++] = i;
   }
   if (nmax < 2) {
-    emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, pbeg, pend,
-        min_len, n_peaks, rip, peak_bp);
+    emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, cuts, n_cuts,
+        pbeg, pend, min_len, n_peaks, rip, peak_bp);
     return;
   }
 
@@ -611,35 +613,36 @@ static void emit_peak_split(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
   }
 
   if (nsplit == 0) {
-    emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, pbeg, pend,
-        min_len, n_peaks, rip, peak_bp);
+    emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, cuts, n_cuts,
+        pbeg, pend, min_len, n_peaks, rip, peak_bp);
     return;
   }
 
   hts_pos_t cur = pbeg;
   for (int64_t m = 0; m < nsplit; m++) {
-    emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, cur, splits[m],
-        min_len, n_peaks, rip, peak_bp);
+    emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, cuts, n_cuts,
+        cur, splits[m], min_len, n_peaks, rip, peak_bp);
     cur = splits[m];
   }
-  emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, cur, pend,
-      min_len, n_peaks, rip, peak_bp);
+  emit_peak(pk_f, hdr, tid, label, segs, s, chr_end, cuts, n_cuts,
+      cur, pend, min_len, n_peaks, rip, peak_bp);
 }
 
 // Emit peak [pbeg, pend) unless shorter than min_len. Summit and scores come
-// from its highest-pileup segment, reads-in-peak from fully enclosed segments.
+// from its highest-pileup segment, reads-in-peak from the cuts inside it.
 static void emit_peak(BGZF *pk_f, bam_hdr_t *hdr, const int tid,
     const char *label, const seg_t *segs, const int64_t s,
-    const int64_t chr_end, const hts_pos_t pbeg, const hts_pos_t pend,
+    const int64_t chr_end, const hts_pos_t *cuts, const int64_t n_cuts,
+    const hts_pos_t pbeg, const hts_pos_t pend,
     const hts_pos_t min_len, int64_t *n_peaks, int64_t *rip, int64_t *peak_bp) {
   if (pend - pbeg < min_len) return;
-  int64_t best = -1, praw = 0;
+  int64_t best = -1;
   for (int64_t t = seg_first_overlap(segs, s, chr_end, pbeg);
        t < chr_end && segs[t].beg < pend; t++) {
     if (best < 0 || segs[t].pileup > segs[best].pileup) best = t;
-    if (segs[t].beg >= pbeg && segs[t].end <= pend) praw += segs[t].raw;
   }
   if (best < 0) return;
+  const int64_t praw = cuts_in(cuts, n_cuts, pbeg, pend);
   hts_pos_t summit = (segs[best].beg + segs[best].end) / 2;
   if (summit < pbeg) summit = pbeg;
   if (summit >= pend) summit = pend - 1;
@@ -686,8 +689,8 @@ static void emit_qs_run(emit_t *e) {
 static void emit_cur_peak(emit_t *e) {
   if (e->cur_beg < 0) return;
   emit_peak_split(e->pk_f, e->hdr, e->tid, e->label, e->buf, 0, e->buf_n,
-      e->cur_beg, e->cur_end, e->min_len, e->split_prom, e->sc,
-      e->n_peaks, e->rip, e->peak_bp);
+      e->cuts, e->n_cuts, e->cur_beg, e->cur_end, e->min_len, e->split_prom,
+      e->sc, e->n_peaks, e->rip, e->peak_bp);
   e->cur_beg = e->cur_end = -1;
   e->buf_n = 0;
 }
@@ -719,17 +722,29 @@ static void emit_seg(void *ctx, const hts_pos_t a, const hts_pos_t b,
   seg_t sg;
   sg.tid = e->tid; sg.beg = a; sg.end = b;
   sg.pileup = pile; sg.lambda = lambda; sg.pscore = ps; sg.qscore = q;
-  sg.raw = cuts_in(e->cuts, e->n_cuts, a, b);
   ARR_PUSH(e->buf, e->buf_n, e->buf_m, sg);
 }
 
 // --- driver ----------------------------------------------------------------------
+
+// Empty outputs for a sample with nothing to call, so no stale file is left.
+static void write_empty_peaks(const char *fn, const params_t *params) {
+  BGZF *f = init_peaks_f(fn, params);
+  if (f != NULL && bgzf_close(f) < 0)
+    warn("Failed to close narrowPeak file for '%s'.", fn);
+  if (params->peaks_qscore) {
+    f = init_qscore_f(fn, params);
+    if (f != NULL && bgzf_close(f) < 0)
+      warn("Failed to close qscore file for '%s'.", fn);
+  }
+}
 
 void quaqc_call_peaks(const char *fn, htsFile *bam, bam_hdr_t *hdr, results_t *results,
     const params_t *params, bool auto_frip, peak_cuts_t *pc) {
 
   if (results->nucl == NULL || results->nuc_act <= 0) {
     warn("Peak calling skipped for '%s': no usable nuclear sequence.", fn);
+    write_empty_peaks(fn, params);
     return;
   }
 
@@ -741,6 +756,7 @@ void quaqc_call_peaks(const char *fn, htsFile *bam, bam_hdr_t *hdr, results_t *r
     ? (double) params->peaks_gsize : (double) results->nuc_act;
   if (n_ins == 0 || g_eff < 1.0) {
     msg("Peak calling: no passing nuclear reads for '%s'.\n", fn);
+    write_empty_peaks(fn, params);
     return;
   }
 
@@ -768,6 +784,7 @@ void quaqc_call_peaks(const char *fn, htsFile *bam, bam_hdr_t *hdr, results_t *r
   khash_t(pscore) *cache = kh_init(pscore);
   khash_t(pscore) *qtab  = kh_init(pscore);
   int64_t n_peaks = 0, rip = 0, peak_bp = 0;
+  bool failed = false;
 
   for (int sweep = 0; sweep < 2; sweep++) {
     BGZF *pk_f = NULL, *qs_f = NULL;
@@ -778,6 +795,10 @@ void quaqc_call_peaks(const char *fn, htsFile *bam, bam_hdr_t *hdr, results_t *r
     if (sweep == 1) {
       bh_table(qtab, g_eff);
       pk_f = init_peaks_f(fn, params);
+      if (pk_f == NULL) {   // NULL only under -c/--continue
+        failed = true;
+        break;
+      }
       qs_f = params->peaks_qscore ? init_qscore_f(fn, params) : NULL;
       sample_label(fn, label, sizeof(label));
       e.pk_f = pk_f; e.qs_f = qs_f; e.hdr = hdr; e.label = label; e.qtab = qtab;
@@ -839,7 +860,7 @@ void quaqc_call_peaks(const char *fn, htsFile *bam, bam_hdr_t *hdr, results_t *r
   free(cuts); free(tmp);
   kh_destroy(pscore, cache);
   kh_destroy(pscore, qtab);
-
+  if (failed) return;
 
   results->peaks_called = n_peaks;
   msg("|--> Called %"PRId64" peak%s for '%s'.\n",

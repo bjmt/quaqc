@@ -144,6 +144,61 @@ CHANGES IN DEVELOPMENT VERSION
 
 * Fixed a crash on exit when read groups were given with -r/--rg-names.
 
+* Fixed options placed after the input files (e.g. quaqc a.bam b.bam -c),
+  which were accepted but made quaqc open the wrong files as samples (with
+  -c, silently skipping some of them) and record the wrong command line in
+  the report and JSON.
+
+* quaqc now stops before processing if two output files would have the same
+  path, for example the reports of r1/x.bam and r2/x.bam with -o, of x.bam
+  and x.cram in one directory, or --qscore-ext set to the --peaks-ext value.
+  Previously one sample's outputs silently overwrote another's.
+
+* Numeric options no longer accept nan, inf or trailing characters (such as
+  2x), which could give an empty peak set, invalid JSON or undefined
+  behaviour, and --peaks-gsize must now be below 9.2e18.
+
+* With --quant, overlapping peaks were counted more than once in the peak
+  count and peak coverage of the report; both are now calculated from merged
+  peaks, as without --quant.
+
+* Soft clips next to a hard clip (e.g. 5H10S40M) are now left out of the
+  alignment size, which was inflating the size and lowering the GC content
+  of such reads, and could make them fail --max-qlen.
+
+* Fixed several edge cases in the --bed and --bedGraph outputs: --bed-ins
+  could misplace an insertion exactly 1024 bp (or a multiple) past its
+  window, --bed-ins --bed-tn5 could lose the insertion of a very short
+  reverse read and write it later as a spurious one (possibly on another
+  sequence), --bed --bed-tn5 could write lines with the end before the start
+  for reads shorter than the Tn5 shift, and --bedGraph-tn5 could drop the
+  first few bases of short resized reverse reads.
+
+* bedGraph ranges are no longer split at read starts, so adjacent lines
+  never share a value. Per-base values are unchanged, but the files are
+  smaller (about 20% fewer lines with the default --bedGraph-qlen).
+
+* Fixed a crash with --call-peaks and -c/--continue when the narrowPeak file
+  could not be created (peak calling is now skipped for that sample), and a
+  crash when --quant was given a missing or unreadable --peaks file.
+
+* Samples without any passing nuclear reads now get empty narrowPeak (and
+  qscore) files with --call-peaks rather than none at all, so an older file
+  is no longer left behind looking like the current results.
+
+* With --call-peaks, the fraction of reads in peaks now also counts the
+  insertion sites in gaps bridged by a larger --peaks-max-gap, and pileup
+  windows are truncated at the start of a sequence (as in MACS3, and as was
+  already the case at the end) rather than shifted inwards. Results with the
+  default settings are essentially unchanged.
+
+* The documentation now explains that FRiP from --call-peaks counts the reads
+  whose insertion site falls inside a peak, whereas FRiP with --peaks counts
+  any overlap, and that peak calling only applies the Tn5 shift to insertion
+  sites with --tss-tn5 (including through --nfr and --footprint). The default
+  --min-qlen and --min-flen given in the manual (15, not 1) and the
+  --peaks-split description in the help text have also been corrected.
+
 * Editing a header file now rebuilds every object that includes it (the
   Makefile previously only tracked the .c files, which could silently leave
   stale objects behind).

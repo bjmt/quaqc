@@ -158,7 +158,13 @@ there is a chance of slight error.
 ```
 
 The same stats are also printed for fragments in the case of PE
-experiments.
+experiments. Each fragment is counted once, through its first mate (R1) when
+that read passes the filters; as quaqc reads one alignment at a time, the
+filters of the other mate are not checked, save for what the flags say about
+it. (Library complexity, `--frags-out` and `--quant-frag` group fragments by
+their start, so they count each fragment through its leftmost mate instead.
+A pair whose mates differ in MAPQ or another filter can therefore be counted
+by one and not the other, though such pairs are usually few.)
 
 ```
   Fragment size classes
@@ -184,8 +190,8 @@ classes unless `--frags-tn5` is used.)
 ```
 
 The ENCODE library complexity metrics, from fragment positions (duplicate
-flags are ignored). With barcodes (`--frags` or `--sc`), fragments are only
-copies of each other within the same barcode. ENCODE's targets (NRF and PBC1 above 0.9, PBC2 above 3)
+flags are ignored). With barcodes (`--frags`, `--sc` or `--sc-whitelist`),
+fragments are only copies of each other within the same barcode. ENCODE's targets (NRF and PBC1 above 0.9, PBC2 above 3)
 were set for mammalian data, and often do not hold for plant genomes.
 
 ```
@@ -245,6 +251,14 @@ of peaks within the effective nuclear genome, and the peak coverage
 refers to the fraction of the effective nuclear genome which is
 covered by those peaks. Finally the fraction of all passing reads which align
 inside the peaks is calculated.
+
+If instead the peaks come from `--call-peaks` (and `-P/--peaks` is not used),
+a read counts towards the fraction of reads in peaks only when its insertion
+site (its 5-prime end, Tn5-shifted only with `--tss-tn5`) falls inside a
+called peak, matching how the peaks were called. As a read can overlap a peak
+without its insertion site falling inside it, this value is usually lower than
+the one given by `-P/--peaks` for the same peaks, and the two should not be
+compared directly. The JSON report marks such peaks with `"called": true`.
 
 ```
   Number of TSSs:                              1 (100.0%)

@@ -19,6 +19,8 @@
 
 // TODO: Change pileup title when --chip is used (maybe not a good idea?)
 
+#include <stdarg.h>
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <strings.h>
@@ -134,9 +136,94 @@ static char *make_new_fn(const char *old_fn, char *new_dir, char *new_ext, const
   return new_fn;
 }
 
+// make_new_fn() with the directory resolved, so "out" and "./out" compare equal.
+static char *resolve_out_fn(const char *fn) {
+  const char *slash = strrchr(fn, '/');
+  char *dir = strndup(fn, slash == NULL ? 0 : (size_t) (slash - fn) + 1);
+  char *real = realpath(dir[0] == '\0' ? "." : dir, NULL);
+  free(dir);
+  if (real == NULL) return strdup(fn);
+  const char *base = slash == NULL ? fn : slash + 1;
+  const size_t n = strlen(real) + strlen(base) + 2;
+  char *out = alloc(n);
+  snprintf(out, n, "%s/%s", strcmp(real, "/") == 0 ? "" : real, base);
+  free(real);
+  return out;
+}
+
+typedef struct { char *path; const char *kind; int sample; } out_path_t;
+
+static void add_out_path(out_path_t **v, int *n, int *m, char *path, const char *kind, const int sample) {
+  if (*n == *m) {
+    *m = *m ? 2 * *m : 64;
+    out_path_t *tmp = realloc(*v, sizeof(out_path_t) * *m);
+    if (tmp == NULL) quit("Out of memory.");
+    *v = tmp;
+  }
+  (*v)[(*n)++] = (out_path_t) { resolve_out_fn(path), kind, sample };
+  free(path);
+}
+
+// Quits if two outputs, from one sample or from different ones, share a path.
+void check_output_paths(char **files, const int n, const params_t *params) {
+  out_path_t *v = NULL;
+  int v_n = 0, v_m = 0;
+  if (params->json != NULL && strcmp(params->json, "-") != 0) {
+    add_out_path(&v, &v_n, &v_m, strdup(params->json), "JSON report", -1);
+  }
+  if (params->quant_f != NULL) {
+    add_out_path(&v, &v_n, &v_m, strdup(params->quant_f), "quant table", -1);
+  }
+  for (int i = 0; i < n; i++) {
+    const char *fn = files[i];
+    if (!params->no_out) {
+      add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->out_dir, params->out_ext, true), "QC report", i);
+    }
+    if (params->save) {
+      add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->keep_dir, params->keep_ext, true), "filtered BAM", i);
+    }
+    if (params->bedGraph) {
+      add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->bg_dir, params->bg_ext, true), "bedGraph", i);
+    }
+    if (params->bed) {
+      add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->bed_dir, params->bed_ext, true), "BED file", i);
+    }
+    if (params->frags_out) {
+      add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->frags_out_dir, params->frags_out_ext, true), "fragments file", i);
+    }
+    if (params->sc) {
+      add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->sc_dir, params->sc_ext, true), "barcode table", i);
+    }
+    if (params->call_peaks) {
+      add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->peaks_dir, params->peaks_ext, true), "narrowPeak file", i);
+      if (params->peaks_qscore) {
+        add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->peaks_dir, params->qscore_ext, true), "qscore track", i);
+      }
+    }
+  }
+  int d;
+  void *h = str_hash_init(NULL, 0, &d);
+  for (int i = 0; i < v_n; i++) {
+    if (str_hash_add(h, v[i].path) != 0) continue;
+    int j = 0;
+    while (strcmp(v[j].path, v[i].path) != 0) j++;
+    if (v[j].sample == v[i].sample || v[j].sample < 0) {
+      quit("The %s and the %s%s%s%s would both be written to '%s'.", v[j].kind, v[i].kind,
+          v[i].sample < 0 ? "" : " for '", v[i].sample < 0 ? "" : files[v[i].sample],
+          v[i].sample < 0 ? "" : "'", v[i].path);
+    }
+    quit("The %s for '%s' and the %s for '%s' would both be written to '%s'.",
+        v[j].kind, files[v[j].sample], v[i].kind, files[v[i].sample], v[i].path);
+  }
+  str_hash_destroy(h);
+  for (int i = 0; i < v_n; i++) free(v[i].path);
+  free(v);
+}
+
 static void get_time(time_t time, char *str) {
-  struct tm *curr_time_struct = localtime(&time);
-  strftime(str, 128, "%F %T %Z", curr_time_struct);
+  struct tm tmv;
+  localtime_r(&time, &tmv);
+  strftime(str, 128, "%F %T %Z", &tmv);
 }
 
 // Shared BGZF thread pool ----------------------------------------------------
@@ -237,7 +324,8 @@ int rescale_bedGraph(const char *path, const double factor, const params_t *para
     char *tab = strrchr(s.s, '\t');
     if (tab == NULL) continue;
     *tab = '\0';
-    bgzf_printf(out, "%s\t%.6g\n", s.s, strtod(tab + 1, NULL) * factor);
+    // Nine significant digits keep every integer digit of values below 1e9.
+    bgzf_printf(out, "%s\t%.9g\n", s.s, strtod(tab + 1, NULL) * factor);
   }
   free(s.s);
   bgzf_close(in);
@@ -438,10 +526,29 @@ static union fjson_t {
   gzFile  gz;
 } fjson;
 
+// gzprintf() fails on output longer than its 8 KB buffer, so format here instead.
+static int json_gzprintf(gzFile gz, const char *fmt, ...) {
+  char sbuf[1024], *buf = sbuf;
+  va_list ap;
+  va_start(ap, fmt);
+  int len = vsnprintf(sbuf, sizeof(sbuf), fmt, ap);
+  va_end(ap);
+  if (len < 0) return -1;
+  if ((size_t) len >= sizeof(sbuf)) {
+    buf = alloc((size_t) len + 1);
+    va_start(ap, fmt);
+    vsnprintf(buf, (size_t) len + 1, fmt, ap);
+    va_end(ap);
+  }
+  int ret = len == 0 || gzwrite(gz, buf, (unsigned) len) == len ? len : -1;
+  if (buf != sbuf) free(buf);
+  return ret;
+}
+
 #define fjson_write(CON, MSG, ...) do { \
   if (use_gz) { \
-    int ret = gzprintf(CON.gz, MSG, ##__VA_ARGS__); \
-    if (ret <= 0 && strlen(MSG) > 0) { \
+    int ret = json_gzprintf(CON.gz, MSG, ##__VA_ARGS__); \
+    if (ret < 0) { \
       int e; \
       warn("Could not write JSON: %s", gzerror(CON.gz, &e)); \
       return 1; \
@@ -852,7 +959,7 @@ int append_json_result(char *fn, results_t *results, const params_t *params) {
   fjson_write(fjson, " ]\n");
   fjson_write(fjson, "              }\n");
   fjson_write(fjson, "            },\n");
-  double LN_G = (double) null_get(results->nucl, avg_qlen) * (double) null_get(results->nucl, filt_n);
+  double LN_G = (double) null_get(results->nucl, depth_total);
   if (results->nuc_act) LN_G /= results->nuc_act;
   if (params->omit_depth) {
     // Only genome_cov is available (quaqcr expects the depth stats all null).
@@ -1449,7 +1556,7 @@ int print_results(char *fn, results_t *results, const params_t *params) {
   fprintf(fout, "Genome coverage:                %'18.3f%%\n", 100.0 * (params->omit_depth
         ? null_get(results->nucl, naive_cov) : null_get(results->nucl, genom_cov)));
   fputc('\n', fout);
-  double LN_G = (double) null_get(results->nucl, avg_qlen) * (double) null_get(results->nucl, filt_n);
+  double LN_G = (double) null_get(results->nucl, depth_total);
   if (results->nuc_act) LN_G /= results->nuc_act;
   if (params->omit_depth) {
     printWS(WS, fout);

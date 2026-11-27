@@ -60,6 +60,7 @@ int bed_chr_n(const void *p);
 void bed_chr_range(const void *p, const int i, hts_pos_t *beg, hts_pos_t *end);
 hts_pos_t bed_total(void *reg_hash, const char *chr, const hts_pos_t size);
 int bed_n_in_chr(void *_h, const char *chr);
+int bed_n_merged_in_chr(void *_h, const char *chr);
 int bed_n(void *_h);
 int bed_remove_overlaps(void *reg_hash);
 
