@@ -47,7 +47,9 @@ CHANGES IN DEVELOPMENT VERSION
   calculated as in Signac, so it differs from the one in the report.
 
 * Added --sc-whitelist to only use reads from a list of barcodes (such as
-  those called as cells), for both the report and the barcode table.
+  those called as cells), for both the report and the barcode table. The
+  reads it leaves out are counted separately in the report (as reads not in
+  the whitelist), so they do not inflate the blacklisted fraction.
 
 * Added --frags to read fragments files (e.g. from Cell Ranger) instead of
   BAMs, with sequence lengths from --chrom-sizes (or a FASTA index), or else
@@ -70,6 +72,11 @@ CHANGES IN DEVELOPMENT VERSION
 
 * Added --bedGraph-scale, --bedGraph-rpm and --bedGraph-rpm-peaks to scale
   bedGraph values (the last one per million reads in --peaks).
+
+* Added --bigWig to write the read density track as a bigWig, with or
+  without the bedGraph (and with the same --bedGraph-* options), using a
+  bundled copy of libBigWig (0.4.11). See INSTALL to link a system-wide
+  libBigWig instead.
 
 * Added --quant-frag to count fragments instead of reads with --quant, and
   --mapq-255 to treat MAPQ 255 as a score rather than missing.
@@ -198,6 +205,10 @@ CHANGES IN DEVELOPMENT VERSION
   sites with --tss-tn5 (including through --nfr and --footprint). The default
   --min-qlen and --min-flen given in the manual (15, not 1) and the
   --peaks-split description in the help text have also been corrected.
+
+* make install now only installs an existing build (e.g. from make
+  release-full) instead of building quaqc itself, so the options of the
+  build (such as hts_dyn=1) no longer need to be repeated.
 
 * Editing a header file now rebuilds every object that includes it (the
   Makefile previously only tracked the .c files, which could silently leave

@@ -169,6 +169,9 @@ enum opts_enum {
   BG_SCALE,
   BG_RPM,
   BG_RPM_PEAKS,
+  BIGWIG,
+  BIGWIG_DIR,
+  BIGWIG_EXT,
   SC_WHITELIST,
   FRAGS_TN5
 };
@@ -258,6 +261,9 @@ static struct option opts_long[] = {
   { "bedGraph-scale", required_argument, 0, BG_SCALE     },
   { "bedGraph-rpm",  no_argument,       0, BG_RPM        },
   { "bedGraph-rpm-peaks", no_argument,  0, BG_RPM_PEAKS  },
+  { "bigWig",        no_argument,       0, BIGWIG        },
+  { "bigWig-dir",    required_argument, 0, BIGWIG_DIR    },
+  { "bigWig-ext",    required_argument, 0, BIGWIG_EXT    },
   { "sc-whitelist",  required_argument, 0, SC_WHITELIST  },
   { "tn5-fwd",       required_argument, 0, TN5_FWD       },
   { "tn5-rev",       required_argument, 0, TN5_REV       },
@@ -355,6 +361,9 @@ static void help(void) {
     "     --bedGraph-rpm         Scale bedGraph values to reads per million passing\n"
     "                            nuclear reads.\n"
     "     --bedGraph-rpm-peaks   As --bedGraph-rpm, but per million reads in --peaks.\n"
+    "     --bigWig               Also (or instead) output the track as a bigWig.\n"
+    "     --bigWig-dir     DIR   Directory to output bigWigs if not that of input.\n"
+    "     --bigWig-ext     STR   Filename extension for bigWigs. [%s]\n"
     "\n"
     "BED options:\n"
     " -e, --bed                  Output a gzipped BED6 file of passing reads.\n"
@@ -424,7 +433,7 @@ static void help(void) {
     , DEFAULT_MAPQ, DEFAULT_MIN_QLEN, DEFAULT_MIN_FLEN, DEFAULT_MAX_QLEN, DEFAULT_MAX_FLEN
     , DEFAULT_MAX_DEPTH
     , DEFAULT_TSS_SIZE, DEFAULT_TSS_QLEN, TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT
-    , DEFAULT_OUT_EXT, DEFAULT_BAM_EXT, DEFAULT_BG_QLEN, TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT, DEFAULT_BG_EXT
+    , DEFAULT_OUT_EXT, DEFAULT_BAM_EXT, DEFAULT_BG_QLEN, TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT, DEFAULT_BG_EXT, DEFAULT_BW_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT, DEFAULT_BED_EXT
     , DEFAULT_FRAGS_OUT_EXT
     , TN5_FORWARD_SHIFT, TN5_REVERSE_SHIFT
@@ -1396,6 +1405,30 @@ static int quaqc_main(int argc, char *argv[]) {
       case BG_RPM_PEAKS:
         params->bg_rpm_peaks = true;
         break;
+      case BIGWIG:
+        if (params->bigwig) {
+          quit("--bigWig has already been set.");
+        }
+        params->bigwig = true;
+        break;
+      case BIGWIG_DIR:
+        if (params->bw_dir != NULL) {
+          quit("--bigWig-dir has already been set.");
+        }
+        params->bw_dir = optarg;
+        if (!check_dir(params->bw_dir)) {
+          quit("Incorrect directory provided to --bigWig-dir.");
+        }
+        break;
+      case BIGWIG_EXT:
+        if (params->bw_ext != NULL) {
+          quit("--bigWig-ext has already been set.");
+        }
+        params->bw_ext = optarg;
+        if (strlen(params->bw_ext) < 1) {
+          quit("--bigWig-ext cannot be an empty string.");
+        }
+        break;
       case SC_WHITELIST: {
         if (params->sc_wl != NULL) {
           quit("--sc-whitelist has already been set.");
@@ -1734,8 +1767,8 @@ static int quaqc_main(int argc, char *argv[]) {
   if (params->quant_frag && params->quant_ins) {
     quit("--quant-frag and --quant-ins cannot be used together.");
   }
-  if ((params->bg_rpm || params->bg_rpm_peaks || params->bg_scale != 1.0) && !params->bedGraph) {
-    quit("--bedGraph-scale, --bedGraph-rpm and --bedGraph-rpm-peaks require --bedGraph.");
+  if ((params->bg_rpm || params->bg_rpm_peaks || params->bg_scale != 1.0) && !params->bedGraph && !params->bigwig) {
+    quit("--bedGraph-scale, --bedGraph-rpm and --bedGraph-rpm-peaks require --bedGraph or --bigWig.");
   }
   if (params->bg_rpm && params->bg_rpm_peaks) {
     quit("--bedGraph-rpm and --bedGraph-rpm-peaks cannot be used together.");
@@ -1893,6 +1926,7 @@ static int quaqc_main(int argc, char *argv[]) {
   if (params->keep_ext == NULL) params->keep_ext = DEFAULT_BAM_EXT;
   if (params->out_ext == NULL) params->out_ext = DEFAULT_OUT_EXT;
   if (params->bg_ext == NULL) params->bg_ext = DEFAULT_BG_EXT;
+  if (params->bw_ext == NULL) params->bw_ext = DEFAULT_BW_EXT;
   if (params->bed_ext == NULL) params->bed_ext = DEFAULT_BED_EXT;
   if (params->sc_ext == NULL) params->sc_ext = DEFAULT_SC_EXT;
   if (params->frags_out_ext == NULL) params->frags_out_ext = DEFAULT_FRAGS_OUT_EXT;
@@ -1910,6 +1944,9 @@ static int quaqc_main(int argc, char *argv[]) {
 
   if (params->json != NULL && init_json(params)) {
     quit("Failed to create JSON file.");
+  }
+  if (params->bigwig && bigwig_init() != 0) {
+    quit("Failed to initialise libBigWig.");
   }
 
   if (params->threads > sample_count) {
@@ -1947,6 +1984,7 @@ static int quaqc_main(int argc, char *argv[]) {
     hts_tpool_destroy(params->tpool.pool);
     params->tpool.pool = NULL;
   }
+  if (params->bigwig) bigwig_cleanup();
 
   if (params->quant_f != NULL) write_quant_table(params, quant);
 

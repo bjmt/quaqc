@@ -49,6 +49,7 @@
 #define DEFAULT_OUT_EXT       ".quaqc.txt"
 #define DEFAULT_BAM_EXT        ".filt.bam"
 #define DEFAULT_BG_EXT      ".bedGraph.gz"
+#define DEFAULT_BW_EXT      ".bw"
 #define DEFAULT_BED_EXT          ".bed.gz"
 #define DEFAULT_PEAKS_EXT    ".narrowPeak.gz"
 #define DEFAULT_QSCORE_EXT   ".qscore.bedGraph.gz"
@@ -145,6 +146,8 @@ typedef struct params_t {
   bool frags_out;
   char *frags_out_dir, *frags_out_ext;
   bool mapq255, quant_frag, bg_rpm, bg_rpm_peaks;
+  bool bigwig;
+  char *bw_dir, *bw_ext;
   double bg_scale;
   // --sc: per-barcode table; sc_tss holds the TSS intervals as given.
   bool sc;
@@ -211,6 +214,7 @@ typedef struct results_t {
   int64_t mito_act, mito_sum, mito_n;
   int64_t pltd_act, pltd_sum, pltd_n;
   int64_t r_mapped, r_mapped_bl, r_unmapped;
+  int64_t r_not_listed;  // left out by --sc-whitelist
   int64_t r_total, r_seen, r_filt;
   // Peak calling: number of peaks called for this sample; peaks_auto is true
   // when the called peaks were also used as the FRiP/quant peak set.

@@ -14,7 +14,7 @@
 #   You should have received a copy of the GNU General Public License
 #   along with this program.  If not, see <https://www.gnu.org/licenses/>.
 
-.PHONY: test
+.PHONY: test install uninstall man release release-full debug profile clean mostlyclean
 
 # User-adjustable variables
 CC      ?=cc
@@ -22,6 +22,7 @@ CFLAGS  +=-std=gnu99
 LDLIBS  +=-lm -lpthread
 ZDIR    ?=./libs/zlib
 HTSDIR  ?=./libs/htslib
+BWDIR   ?=./libs/libBigWig
 DEFLDIR ?=./libs/libdeflate
 PREFIX  ?=/usr/local
 BINDIR  ?=bin
@@ -93,7 +94,17 @@ else
 	DEFLATELIB=$(DEFLDIR)/libdeflate.a
 endif
 
+# libBigWig: bundled and compiled with quaqc by default; bw_dyn=1 to link a
+# system-wide shared library instead.
+ifeq ($(bw_dyn),)
+	BW_INC=-I$(BWDIR)
+	BWOBJ=$(patsubst %.c,%.o,$(wildcard $(BWDIR)/*.c))
+else
+	LDLIBS+=-lBigWig
+endif
+
 ifeq ($(z_dyn),)
+	BW_ZINC=-I$(ZDIR)
 	HTS_CPPFLAGS+=-I$(abspath $(ZDIR))
 	HTS_LDFLAGS+=-L$(abspath $(ZDIR))
 	ZLIB=$(ZDIR)/libz.a
@@ -142,19 +153,23 @@ clean/libdeflate:
 	-rm -f $(DEFLDIR)/lib/*.o $(DEFLDIR)/lib/*/*.o $(DEFLDIR)/libdeflate.a
 
 clean/quaqc:
-	-rm -f ./src/*.o ./src/*.d
+	-rm -f ./src/*.o ./src/*.d $(BWDIR)/*.o
 	-rm -f ./quaqc
 
 clean: clean/libz clean/libdeflate clean/libhts clean/quaqc
 
 mostlyclean/quaqc:
-	-rm -f ./src/*.o ./src/*.d
+	-rm -f ./src/*.o ./src/*.d $(BWDIR)/*.o
 
 mostlyclean: clean/libz clean/libdeflate clean/libhts mostlyclean/quaqc
 
 # -MMD -MP track header dependencies (kept out of CFLAGS so overrides keep them).
 src/%.o: src/%.c
-	$(CC) $(CFLAGS) -MMD -MP -c $< -o $@
+	$(CC) $(CFLAGS) $(BW_INC) -MMD -MP -c $< -o $@
+
+# Bundled third-party code: local files only (no curl), and no warnings.
+$(BWDIR)/%.o: $(BWDIR)/%.c
+	$(CC) $(CFLAGS) $(BW_ZINC) -DNOCURL -DBW_ZLEVEL=3 -w -c $< -o $@
 
 objects := $(patsubst %.c,%.o,$(wildcard src/*.c))
 
@@ -162,8 +177,8 @@ objects := $(patsubst %.c,%.o,$(wildcard src/*.c))
 
 # Bundled libraries are not prerequisites, so `make install` after a
 # hts_dyn=1 build (as in Bioconda) does not try to relink against them.
-quaqc: $(objects)
-	$(CC) $(CFLAGS) $(LDFLAGS) $(objects) -o $@ $(HTSLIB) $(DEFLATELIB) $(ZLIB) $(LDLIBS)
+quaqc: $(objects) $(BWOBJ)
+	$(CC) $(CFLAGS) $(LDFLAGS) $(objects) $(BWOBJ) -o $@ $(HTSLIB) $(DEFLATELIB) $(ZLIB) $(LDLIBS)
 
 test: quaqc
 	(cd $(TESTDIR) && bash test.sh)
@@ -171,7 +186,10 @@ test: quaqc
 man: doc/quaqc.1.md
 	pandoc --standalone --to man doc/quaqc.1.md -o doc/quaqc.1
 
-install: quaqc
+# Installs the existing binary rather than rebuilding it, as the build options
+# (e.g. hts_dyn=1 bw_dyn=1) are not repeated here.
+install:
+	@test -f ./quaqc || { echo "Build quaqc first, e.g. with 'make release-full'."; exit 1; }
 	install -p ./quaqc $(PREFIX)/$(BINDIR)
 	install -p ./doc/quaqc.1 $(PREFIX)/$(MANDIR)
 

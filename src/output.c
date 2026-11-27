@@ -34,6 +34,8 @@
 #include "quaqc.h"
 #include "zlib.h"
 #include "hash.h"
+#define NOCURL
+#include "bigWig.h"
 
 #define zero_to_one(N0) ((N0) == 0 ? 1 : (N0))
 #define calc_pct(NUM, DEN) (100.0 * (double) (NUM) / (double) (zero_to_one(DEN)))
@@ -184,6 +186,9 @@ void check_output_paths(char **files, const int n, const params_t *params) {
     }
     if (params->bedGraph) {
       add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->bg_dir, params->bg_ext, true), "bedGraph", i);
+    }
+    if (params->bigwig) {
+      add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->bw_dir, params->bw_ext, true), "bigWig", i);
     }
     if (params->bed) {
       add_out_path(&v, &v_n, &v_m, make_new_fn(fn, params->bed_dir, params->bed_ext, true), "BED file", i);
@@ -337,6 +342,184 @@ int rescale_bedGraph(const char *path, const double factor, const params_t *para
   }
   free(tmp);
   return 0;
+}
+
+// --bigWig ----------------------------------------------------------------------
+
+int bigwig_init(void) {
+  return bwInit(1 << 17);
+}
+
+void bigwig_cleanup(void) {
+  bwCleanup();
+}
+
+// Plain-text bedGraph to convert when --bigWig is given without --bedGraph.
+BGZF *init_bigwig_tmp_f(const char *fn, const params_t *params, char **path) {
+  char *bw_fn = make_new_fn(fn, params->bw_dir, params->bw_ext, true);
+  const size_t n = strlen(bw_fn) + 14;
+  char *tmp = alloc(n);
+  snprintf(tmp, n, "%s.tmp.bedGraph", bw_fn);
+  free(bw_fn);
+  BGZF *bg = open_text_out(tmp, false, params);
+  if (bg == NULL) {
+    error(params->qerr, "Cannot create temporary file '%s': %s", tmp, strerror(errno));
+    free(tmp);
+    return NULL;
+  }
+  *path = tmp;
+  return bg;
+}
+
+typedef struct {
+  bigWigFile_t *bw;
+  const char *chrom;
+  bool started;
+  uint32_t n, beg[4096], end[4096];
+  float val[4096];
+} bw_buf_t;
+
+static int bw_flush(bw_buf_t *b) {
+  if (b->n == 0) return 0;
+  int ret;
+  if (b->started) {
+    ret = bwAppendIntervals(b->bw, b->beg, b->end, b->val, b->n);
+  } else {
+    const char **c = alloc(sizeof(char *) * b->n);
+    for (uint32_t i = 0; i < b->n; i++) c[i] = b->chrom;
+    ret = bwAddIntervals(b->bw, c, b->beg, b->end, b->val, b->n);
+    free(c);
+    b->started = true;
+  }
+  b->n = 0;
+  return ret;
+}
+
+static int bw_add(bw_buf_t *b, const uint32_t beg, const uint32_t end, const float val) {
+  b->beg[b->n] = beg;
+  b->end[b->n] = end;
+  b->val[b->n] = val;
+  return ++b->n == 4096 ? bw_flush(b) : 0;
+}
+
+// Parses one bedGraph line: 1 if read, 0 at the end, -1 on error.
+static int bw_read_line(BGZF *in, kstring_t *s, char **chrom, uint32_t *beg, uint32_t *end,
+    double *val) {
+  const int ret = bgzf_getline(in, '\n', s);
+  if (ret == -1) return 0;
+  if (ret < -1) return -1;
+  char *t1 = strchr(s->s, '\t'), *t2, *t3;
+  if (t1 == NULL || (t2 = strchr(t1 + 1, '\t')) == NULL || (t3 = strchr(t2 + 1, '\t')) == NULL) return -1;
+  *t1 = '\0';
+  *chrom = s->s;
+  *beg = (uint32_t) strtoul(t1 + 1, NULL, 10);
+  *end = (uint32_t) strtoul(t2 + 1, NULL, 10);
+  *val = strtod(t3 + 1, NULL);
+  return 1;
+}
+
+typedef struct {
+  const char *name;
+  int tid;
+} bw_seq_t;
+
+static int cmp_bw_seq(const void *a, const void *b) {
+  return strcmp(((const bw_seq_t *) a)->name, ((const bw_seq_t *) b)->name);
+}
+
+// Converts the bedGraph at bg_path, multiplying values by factor. Sequences are
+// kept in header order unless there are more than fit in one leaf of the name
+// index (32767) and they are not sorted by name; they are then written sorted.
+int write_bigwig(const char *fn, const char *bg_path, const bam_hdr_t *hdr, const double factor,
+    const params_t *params) {
+  char *bw_fn = make_new_fn(fn, params->bw_dir, params->bw_ext, true);
+  if (check_if_matching_fn(fn, bw_fn)) {
+    error(params->qerr, "bigWig file cannot have an identical path as input '%s'.", fn);
+    free(bw_fn);
+    return -1;
+  }
+  const int n = hdr->n_targets;
+  bw_seq_t *seqs = alloc(sizeof(bw_seq_t) * (n > 0 ? n : 1));
+  bool sorted = true;
+  for (int i = 0; i < n; i++) {
+    seqs[i] = (bw_seq_t) { hdr->target_name[i], i };
+    if (i > 0 && strcmp(seqs[i - 1].name, seqs[i].name) > 0) sorted = false;
+  }
+  const bool reorder = n > 0x7FFF && !sorted;
+  if (reorder) qsort(seqs, n, sizeof(bw_seq_t), cmp_bw_seq);
+  const char **names = alloc(sizeof(char *) * (n > 0 ? n : 1));
+  uint32_t *lens = alloc(sizeof(uint32_t) * (n > 0 ? n : 1));
+  for (int i = 0; i < n; i++) {
+    names[i] = seqs[i].name;
+    lens[i] = hdr->target_len[seqs[i].tid];
+  }
+  int ret = -1;
+  kstring_t s = { 0, 0, NULL };
+  int64_t *off = NULL;
+  bw_buf_t *b = alloc(sizeof(bw_buf_t));
+  BGZF *in = bgzf_open(bg_path, "r");
+  bigWigFile_t *bw = in != NULL ? bwOpen(bw_fn, NULL, "w") : NULL;
+  if (bw == NULL || bwCreateHdr(bw, 10) || (bw->cl = bwCreateChromList(names, lens, n)) == NULL ||
+      bwWriteHdr(bw)) {
+    goto write_bigwig_end;
+  }
+  b->bw = bw;
+  char *chrom;
+  uint32_t beg, end;
+  double val;
+  int r, tid = -1;
+  if (!reorder) {
+    while ((r = bw_read_line(in, &s, &chrom, &beg, &end, &val)) == 1) {
+      if (tid < 0 || strcmp(chrom, hdr->target_name[tid]) != 0) {
+        if (bw_flush(b)) goto write_bigwig_end;
+        if ((tid = bam_name2id((bam_hdr_t *) hdr, chrom)) < 0) goto write_bigwig_end;
+        b->chrom = hdr->target_name[tid];
+        b->started = false;
+      }
+      if (bw_add(b, beg, end, (float) (val * factor))) goto write_bigwig_end;
+    }
+    if (r < 0 || bw_flush(b)) goto write_bigwig_end;
+  } else {
+    // Note where each sequence starts, then copy them in name order.
+    off = alloc(sizeof(int64_t) * n);
+    for (int i = 0; i < n; i++) off[i] = -1;
+    int64_t pos = bgzf_tell(in);
+    while ((r = bw_read_line(in, &s, &chrom, &beg, &end, &val)) == 1) {
+      if (tid < 0 || strcmp(chrom, hdr->target_name[tid]) != 0) {
+        if ((tid = bam_name2id((bam_hdr_t *) hdr, chrom)) < 0 || off[tid] >= 0) goto write_bigwig_end;
+        off[tid] = pos;
+      }
+      pos = bgzf_tell(in);
+    }
+    if (r < 0) goto write_bigwig_end;
+    for (int i = 0; i < n; i++) {
+      tid = seqs[i].tid;
+      if (off[tid] < 0) continue;
+      if (bgzf_seek(in, off[tid], SEEK_SET) < 0) goto write_bigwig_end;
+      b->chrom = hdr->target_name[tid];
+      b->started = false;
+      while ((r = bw_read_line(in, &s, &chrom, &beg, &end, &val)) == 1 && strcmp(chrom, b->chrom) == 0) {
+        if (bw_add(b, beg, end, (float) (val * factor))) goto write_bigwig_end;
+      }
+      if (r < 0 || bw_flush(b)) goto write_bigwig_end;
+    }
+  }
+  ret = 0;
+write_bigwig_end:
+  if (bw != NULL) bwClose(bw);
+  if (in != NULL) bgzf_close(in);
+  if (ret != 0) {
+    error(params->qerr, "Failed to write bigWig file '%s'.", bw_fn);
+    remove(bw_fn);
+  }
+  free(s.s);
+  free(off);
+  free(b);
+  free(seqs);
+  free(names);
+  free(lens);
+  free(bw_fn);
+  return ret;
 }
 
 // --frags-out ----------------------------------------------------------------------
@@ -664,6 +847,7 @@ int init_json(const params_t *params) {
   fjson_write(fjson, "    \"bedGraph_scale\": %g,\n", params->bg_scale);
   fjson_write(fjson, "    \"bedGraph_rpm\": %s,\n", strbool(params->bg_rpm));
   fjson_write(fjson, "    \"bedGraph_rpm_peaks\": %s,\n", strbool(params->bg_rpm_peaks));
+  fjson_write(fjson, "    \"bigWig\": %s,\n", strbool(params->bigwig));
   if (params->chrom_sizes != NULL) {
     fjson_write(fjson, "    \"chrom_sizes\": \"%s\",\n", json_esc(params->chrom_sizes));
   } else {
@@ -813,7 +997,8 @@ int append_json_result(char *fn, results_t *results, const params_t *params) {
   fjson_write(fjson, "            \"reads\": %"PRId64",\n", results->r_total);
   fjson_write(fjson, "            \"unmapped\": %"PRId64",\n", results->r_unmapped);
   fjson_write(fjson, "            \"mapped\": %"PRId64",\n", results->r_mapped);
-  fjson_write(fjson, "            \"blacklisted\": %"PRId64"\n", results->r_mapped_bl);
+  fjson_write(fjson, "            \"blacklisted\": %"PRId64",\n", results->r_mapped_bl);
+  fjson_write(fjson, "            \"not_in_whitelist\": %"PRId64"\n", results->r_not_listed);
   fjson_write(fjson, "          },\n");
   fjson_write(fjson, "          \"effective\": {\n");
   fjson_write(fjson, "            \"mapped_n\": %"PRId64",\n", results->r_seen);
@@ -1392,6 +1577,12 @@ int print_results(char *fn, results_t *results, const params_t *params) {
   fprintf(fout, "%s", "\u2514\u2500\u2500");
   fprintf(fout, " Supplementary alignments:   %'14"PRId64" (%'.1f%%)\n", sup_total, sup_pct);
   fputc('\n', fout);
+  if (params->sc_wl != NULL) {
+    printWS(WS, fout);
+    fprintf(fout, "Reads not in --sc-whitelist:    %'14"PRId64" (%'.1f%%)\n", results->r_not_listed,
+        calc_pct(results->r_not_listed, results->r_seen));
+    fputc('\n', fout);
+  }
 
   if (params->sc) {
     print_in_sbox("Per-barcode stats", 60, fout);

@@ -942,9 +942,10 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
   stats_t **stats_tid = NULL;
   bool *visited = NULL;
 
-  if (params->bedGraph) {
+  if (params->bedGraph || params->bigwig) {
     bedGraph = init_bedGraph(params);
-    bedGraph_f = init_bedGraph_f(fn, params, &bedGraph_fn);
+    bedGraph_f = params->bedGraph ? init_bedGraph_f(fn, params, &bedGraph_fn) :
+      init_bigwig_tmp_f(fn, params, &bedGraph_fn);
   }
 
   if (params->frags_out) {
@@ -1370,6 +1371,9 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
             }
 
           } // END: if (passes_filters(aln, hdr->target_name[i], qend, params))
+        } else if (!listed) {
+          // Not from a listed barcode, which takes precedence over the blacklist.
+          results->r_not_listed++;
         } else {
           stats->bl_n++; results->r_mapped_bl++;
           if (cell != NULL) cell->excluded++;
@@ -1449,16 +1453,23 @@ void quaqc_run(const char *fn, htsFile *bam, results_t *results, const params_t 
     warn("None of the barcodes in '%s' are in --sc-whitelist (they must match exactly, e.g. including any '-1' suffix).", fn);
   }
 
-  if (bedGraph_f != NULL && (params->bg_rpm || params->bg_rpm_peaks || params->bg_scale != 1.0)) {
+  if (bedGraph_f != NULL) {
     // Values were written as counts; scale now that the total is known.
+    const bool scale = params->bg_rpm || params->bg_rpm_peaks || params->bg_scale != 1.0;
     const int64_t total = params->bg_rpm ? null_get_filt(results->nucl) :
       results->nucl != NULL ? results->nucl->rip_n : 0;
     const double factor = params->bg_scale * (params->bg_rpm || params->bg_rpm_peaks ?
       1e6 / (double) (total > 0 ? total : 1) : 1.0);
     const int closed = bgzf_close(bedGraph_f);
     bedGraph_f = NULL;
-    if (closed < 0 || rescale_bedGraph(bedGraph_fn, factor, params) < 0) {
-      error(params->qerr, "Failed to rescale bedGraph for '%s'.", fn);
+    if (closed < 0) {
+      error(params->qerr, "Failed to close bedGraph file for '%s'.", fn);
+    } else {
+      // The bigWig is made from the unscaled bedGraph, before it is rescaled.
+      if (params->bigwig) write_bigwig(fn, bedGraph_fn, hdr, factor, params);
+      if (params->bedGraph && scale && rescale_bedGraph(bedGraph_fn, factor, params) < 0) {
+        error(params->qerr, "Failed to rescale bedGraph for '%s'.", fn);
+      }
     }
   }
 
@@ -1516,6 +1527,14 @@ run_quaqc_end:
   free(fo.k);
   free(fo.names.s);
   if (fo.f != NULL && bgzf_close(fo.f) < 0) error(params->qerr, "Failed to close fragments file for '%s'.", fn);
+  if (bedGraph != NULL) {
+    destroy_depths(bedGraph);
+    bedGraph = NULL;
+    if (bedGraph_f != NULL && bgzf_close(bedGraph_f) < 0) {
+      error(params->qerr, "Failed to close bedGraph file for '%s'.", fn);
+    }
+  }
+  if (!params->bedGraph && bedGraph_fn != NULL) remove(bedGraph_fn);
   free(bedGraph_fn);
   sc_destroy(sc);
   frags_close(fr);
@@ -1526,12 +1545,6 @@ run_quaqc_end:
   if (hdr != NULL) sam_hdr_destroy(hdr);
   if (aln != NULL) bam_destroy1(aln);
   if (filt_bam != NULL) hts_close(filt_bam);
-  if (bedGraph != NULL) {
-    destroy_depths(bedGraph);
-    if (bedGraph_f != NULL && bgzf_close(bedGraph_f) < 0) {
-      error(params->qerr, "Failed to close bedGraph file for '%s'.", fn);
-    }
-  }
   if (bed != NULL) {
     destroy_depths(bed);
   }

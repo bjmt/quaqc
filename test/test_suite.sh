@@ -1481,6 +1481,8 @@ test_sc_whitelist() {
   assert_eq "table" "$(gzip -dc "$d/sc.barcodes.tsv.gz" | tail -n +2 | cut -f1-3 | tr '\t\n' ' ;')" "A-1 4 4;" || return 1
   local al="d['quaqc_reports'][0]['report']['filtered_read_stats']['nuclear']['alignment']"
   assert_eq "passing" "$(jq_get "$d/out.json" "${al}['passing_filters']")" "4" || return 1
+  local tot="d['quaqc_reports'][0]['report']['unfiltered_read_stats']['total']"
+  assert_eq "excluded" "$(jq_get "$d/out.json" "(${tot}['not_in_whitelist'], ${tot}['blacklisted'])")" "(4, 0)" || return 1
   printf 'A\n' > "$d/none.txt"
   "$QUAQC" -0 --sc-whitelist "$d/none.txt" "$d/sc.bam" 2>&1 >/dev/null | grep -q "sc-whitelist"
 }
@@ -1879,6 +1881,106 @@ test_json_gz_long_field() {
   assert_eq "reports" "$(jq_get "$d/out.json" "d['quaqc_reports'][0]['status_success']")" "True"
 }
 
+# Prints a bigWig as bedGraph lines (or its sequence names with --keys),
+# parsing the file directly rather than through libBigWig.
+bw_dump() {
+  python3 - "$@" <<'PYEOF'
+import struct, sys, zlib
+f = open(sys.argv[1], 'rb'); d = f.read()
+magic, ver, nzoom, ctree, dataoff, idxoff, _, _, _, _, ubuf = struct.unpack_from('<IHHQQQHHQQI', d, 0)
+assert magic == 0x888FFC26, 'not a bigWig'
+cm, bsize, ksize, vsize, nitems = struct.unpack_from('<IIIIQ', d, ctree)
+assert cm == 0x78CA8C91
+names, keys = {}, []
+def chrom_node(off):
+    leaf, _, cnt = struct.unpack_from('<BBH', d, off); off += 4
+    for _ in range(cnt):
+        k = d[off:off + ksize].rstrip(b'\0').decode(); off += ksize
+        if leaf:
+            cid, size = struct.unpack_from('<II', d, off); off += 8
+            names[cid] = (k, size); keys.append(k)
+        else:
+            (child,) = struct.unpack_from('<Q', d, off); off += 8
+            chrom_node(child)
+chrom_node(ctree + 32)
+rm = struct.unpack_from('<I', d, idxoff)[0]
+assert rm == 0x2468ACE0
+blocks = []
+def r_node(off):
+    leaf, _, cnt = struct.unpack_from('<BBH', d, off); off += 4
+    for _ in range(cnt):
+        if leaf:
+            _, _, _, _, doff, dsize = struct.unpack_from('<IIIIQQ', d, off); off += 32
+            blocks.append((doff, dsize))
+        else:
+            _, _, _, _, child = struct.unpack_from('<IIIIQ', d, off); off += 24
+            r_node(child)
+r_node(idxoff + 48)
+if '--keys' in sys.argv:
+    print('\n'.join(keys)); sys.exit()
+for doff, dsize in blocks:
+    b = d[doff:doff + dsize]
+    if ubuf: b = zlib.decompress(b)
+    cid, _, _, _, _, typ, _, n = struct.unpack_from('<IIIIIBBH', b, 0)
+    assert typ == 1, 'expected bedGraph sections'
+    for i in range(n):
+        s, e, v = struct.unpack_from('<IIf', b, 24 + 12 * i)
+        print(f'{names[cid][0]}\t{s}\t{e}\t{v:.7g}')
+PYEOF
+}
+
+# bedGraph lines with values printed as bw_dump does.
+bg_fmt() { awk '{printf "%s\t%s\t%s\t%.7g\n", $1, $2, $3, $4}'; }
+
+test_bigwig_matches_bedgraph() {
+  local d="$1"
+  mkdir -p "$d/a" "$d/b"
+  "$QUAQC" -0 -B --bigWig --bedGraph-dir "$d/a" --bigWig-dir "$d/a" "$TESTDIR/reads.bam" >/dev/null || return 1
+  assert_eq "values" "$(bw_dump "$d/a/reads.bw" | cksum)" "$(gzip -dc "$d/a/reads.bedGraph.gz" | bg_fmt | cksum)" || return 1
+  "$QUAQC" -0 --bigWig --bigWig-dir "$d/b" "$TESTDIR/reads.bam" >/dev/null || return 1
+  assert_eq "bigWig only" "$(ls "$d/b")" "reads.bw" || return 1
+  cmp -s "$d/a/reads.bw" "$d/b/reads.bw"
+}
+
+test_bigwig_scaled() {
+  local d="$1"
+  mkdir -p "$d/a" "$d/b"
+  "$QUAQC" -0 -B --bigWig --bedGraph-rpm --bedGraph-dir "$d/a" --bigWig-dir "$d/a" "$TESTDIR/reads.bam" >/dev/null || return 1
+  "$QUAQC" -0 --bigWig --bedGraph-rpm --bigWig-dir "$d/b" "$TESTDIR/reads.bam" >/dev/null || return 1
+  cmp -s "$d/a/reads.bw" "$d/b/reads.bw" || return 1
+  # Scaled values match the rescaled bedGraph to float precision.
+  local bad
+  bad=$(paste <(bw_dump "$d/a/reads.bw") <(gzip -dc "$d/a/reads.bedGraph.gz") | awk '
+    $1 != $5 || $2 != $6 || $3 != $7 || ($4 - $8) ^ 2 > (1e-6 * $8) ^ 2 { n++ } END { print n + 0 }')
+  assert_eq "mismatches" "$bad" "0"
+}
+
+test_bigwig_many_sequences() {
+  local d="$1"
+  # More sequences than fit in one leaf of the name index, not sorted by name.
+  python3 -c "
+open('$d/sizes.txt', 'w').write(''.join('s%d\t5000\n' % (40000 - i) for i in range(40000)))
+open('$d/f.tsv', 'w').write(''.join('%s\t%d\t%d\tA\t1\n' % (c, 100 + 50 * i, 300 + 50 * i)
+  for c in ('s39999', 's20001', 's3') for i in range(3)))"
+  mkdir -p "$d/a" "$d/b"
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" -B --bigWig --bedGraph-dir "$d/a" --bigWig-dir "$d/a" "$d/f.tsv" >/dev/null || return 1
+  "$QUAQC" -0 --frags --chrom-sizes "$d/sizes.txt" --bigWig --bigWig-dir "$d/b" "$d/f.tsv" >/dev/null || return 1
+  bw_dump "$d/a/f.bw" --keys | LC_ALL=C sort -c || return 1
+  assert_eq "keys" "$(bw_dump "$d/a/f.bw" --keys | wc -l | tr -d ' ')" "40000" || return 1
+  assert_eq "values" "$(bw_dump "$d/a/f.bw" | cksum)" \
+    "$(gzip -dc "$d/a/f.bedGraph.gz" | LC_ALL=C sort -k1,1 -k2,2n | bg_fmt | cksum)" || return 1
+  cmp -s "$d/a/f.bw" "$d/b/f.bw"
+}
+
+test_bigwig_options() {
+  local d="$1"
+  "$QUAQC" -0 --bedGraph-scale 2 "$TESTDIR/reads.bam" >/dev/null 2>&1 && return 1
+  "$QUAQC" -0 -B --bigWig --bigWig-ext .bedGraph.gz --bedGraph-dir "$d" --bigWig-dir "$d" \
+    "$TESTDIR/reads.bam" >/dev/null 2>&1 && return 1
+  "$QUAQC" -0 --bigWig --bedGraph-scale 2 --bigWig-dir "$d" -J "$d/o.json" "$TESTDIR/reads.bam" >/dev/null || return 1
+  assert_eq "json" "$(jq_get "$d/o.json" "d['quaqc_params']['bigWig']")" "True"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -2029,6 +2131,10 @@ for t in \
   bedgraph_rpm_peaks \
   plain_text_outputs \
   sc_whitelist \
+  bigwig_matches_bedgraph \
+  bigwig_scaled \
+  bigwig_many_sequences \
+  bigwig_options \
   complexity_frags_out_unchanged \
   frags_depth_once \
   sc_whitelist_untagged \

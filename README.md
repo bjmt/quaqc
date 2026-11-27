@@ -208,7 +208,14 @@ The values are raw read counts by default. To compare tracks between samples,
 `--bedGraph-rpm` scales them to reads per million passing nuclear reads, and
 `--bedGraph-rpm-peaks` to reads per million in `--peaks` (which also accounts
 for samples having different FRiP values). `--bedGraph-scale` multiplies the
-values by any other factor, such as a size factor from DESeq2.
+values by any other factor, such as a size factor from DESeq2. Add `--bigWig`
+to also (or instead) get the track as a bigWig, ready for IGV, the UCSC
+genome browser or deepTools:
+
+```sh
+quaqc -0 --bigWig --bedGraph-tn5 --bedGraph-qlen 1 --bedGraph-rpm Sample.bam
+# -> Sample.bw
+```
 
 ### Single-cell QC
 

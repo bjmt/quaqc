@@ -86,6 +86,7 @@ or null).
 | `mapq_255` | `--mapq-255` |
 | `quant_frag` | `--quant-frag` |
 | `bedGraph_scale`, `bedGraph_rpm`, `bedGraph_rpm_peaks` | `--bedGraph-scale` (1 when unset), `--bedGraph-rpm`, `--bedGraph-rpm-peaks` |
+| `bigWig` | `--bigWig` |
 | `sc`, `sc_tag`, `sc_min_frags` | `--sc`, `--sc-tag`, `--sc-min-frags` |
 | `sc_whitelist` | `--sc-whitelist` file (null when unset) |
 | `tn5_fwd`, `tn5_rev` | `--tn5-fwd`, `--tn5-rev` |
@@ -120,7 +121,7 @@ report
 │   ├── total       ─┬─ genome_wide, nuclear, mitochondrial, plastidic
 │   └── effective   ─┘    (each: seq_n, seq_size)
 ├── unfiltered_read_stats
-│   ├── total       (reads, unmapped, mapped, blacklisted)
+│   ├── total       (reads, unmapped, mapped, blacklisted, not_in_whitelist)
 │   └── effective   (mapped_n, plus nuclear, mitochondrial, plastidic)
 ├── filtered_read_stats
 │   ├── nuclear
@@ -146,7 +147,8 @@ effective genome size). Sequences are split into nuclear, mitochondrial
 | Key | Description |
 | --- | --- |
 | `total.reads`, `total.unmapped`, `total.mapped` | Counts from the BAM index. |
-| `total.blacklisted` | Mapped reads which were not considered: outside the target list, overlapping the blacklist, from another read group, without a barcode listed in `--sc-whitelist`, or on a sequence excluded by `-n`. |
+| `total.blacklisted` | Mapped reads which were not considered: outside the target list, overlapping the blacklist, from another read group, or on a sequence excluded by `-n`. |
+| `total.not_in_whitelist` | Mapped reads left out because their barcode (or lack of one) is not in `--sc-whitelist`, counted here rather than as blacklisted; 0 without a whitelist. |
 | `effective.mapped_n` | Mapped reads on the sequences considered (including those then excluded by the target list, blacklist or read groups). |
 | `effective.{nuclear,mitochondrial,plastidic}` | For those same reads, split by sequence type: `n`, `duplicated`, `single_end`, `paired_end`, `properly_mated`, `primary_alignments`, `duplicated_primary_alignments`, `non_redundant_fraction` (primary alignments which are not duplicates, out of all primary alignments), `secondary_alignments` and `supplementary_alignments`. |
 

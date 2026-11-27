@@ -439,6 +439,28 @@ which makes tracks comparable between samples with different
 signal\-to\-noise.
 Requires \f[CR]\-\-peaks\f[R].
 .TP
+\f[B]\-\-bigWig\f[R]
+Output the read density track as a bigWig, with or without
+\f[CR]\-B\f[R].
+It is made from the same values as the bedGraph, so the
+\f[CR]\-\-bedGraph\-qlen\f[R], \f[CR]\-\-bedGraph\-tn5\f[R],
+\f[CR]\-\-bedGraph\-scale\f[R], \f[CR]\-\-bedGraph\-rpm\f[R] and
+\f[CR]\-\-bedGraph\-rpm\-peaks\f[R] options apply to it too, and it is
+written at the end of each sample (when only the bigWig is requested,
+the bedGraph goes to a temporary file next to it).
+Sequences are listed in the order of the BAM header, unless there are
+more than 32,767 of them and they are not sorted by name, in which case
+they are written in name order.
+Values are stored as 32\-bit floats, as in all bigWigs.
+.TP
+\f[B]\-\-bigWig\-dir\f[R]=\f[I]DIR\f[R]
+As per the \f[CR]\-\-keep\-dir\f[R] option, change the output directory
+of the bigWig files.
+.TP
+\f[B]\-\-bigWig\-ext\f[R]=\f[I]STR\f[R]
+As per the \f[CR]\-\-keep\-ext\f[R] option, change the default bigWig
+filename extension (.bw).
+.TP
 \f[B]\-\-bed\f[R]
 Output a BGZF\-compressed BED6 file of the alignments passing all
 filters within target regions.
@@ -760,8 +782,11 @@ tab, comma or space is ignored, so CSV files with the barcode in the
 first column work too.
 Other reads are left out of the filtered stats, outputs and barcode
 table, as with \f[CR]\-r/\-R\f[R], but still count towards the
-unfiltered stats (as blacklisted reads), and reads without a barcode are
-still reported as such with \f[CR]\-\-sc\f[R].
+unfiltered stats, and are reported separately as reads not in the
+whitelist (rather than as blacklisted, so that the blacklisted fraction
+keeps its meaning).
+Reads without a barcode are still reported as such with
+\f[CR]\-\-sc\f[R].
 Library complexity is then calculated within each barcode, as with
 \f[CR]\-\-sc\f[R].
 Barcodes must match exactly, including any \[lq]\-1\[rq] suffix, and a

@@ -1,0 +1,5 @@
+libBigWig 0.4.11 (https://github.com/dpryan79/libBigWig), MIT license.
+Only the library sources are included; quaqc builds them with -DNOCURL.
+Local change: bwWrite.c compresses blocks with compress2() at level BW_ZLEVEL
+(3 in the quaqc Makefile, which is ~40% faster than the default and gives
+similar file sizes); without BW_ZLEVEL it behaves as upstream.

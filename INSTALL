@@ -36,6 +36,13 @@ build without it, or to use a system-wide shared libdeflate instead:
     make no_deflate=1 libhts
     make deflate_dyn=1 libhts
 
+The provided libBigWig (version 0.4.11), used for --bigWig, is compiled
+together with quaqc (without curl support, as only local files are written).
+To link a system-wide shared libBigWig instead, use bw_dyn=1 when compiling
+quaqc:
+
+    make bw_dyn=1 release
+
 Finally, curl support is disabled by default. To enable it, use with_curl=1
 if a system-wide shared library is available:
 

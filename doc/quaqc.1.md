@@ -374,6 +374,25 @@ accomplished using `samtools` in the following manner during alignment:
     reads in `--peaks` (the FRiP numerator), which makes tracks comparable
     between samples with different signal-to-noise. Requires `--peaks`.
 
+**\--bigWig**
+:   Output the read density track as a bigWig, with or without `-B`. It is
+    made from the same values as the bedGraph, so the `--bedGraph-qlen`,
+    `--bedGraph-tn5`, `--bedGraph-scale`, `--bedGraph-rpm` and
+    `--bedGraph-rpm-peaks` options apply to it too, and it is written at the
+    end of each sample (when only the bigWig is requested, the bedGraph goes
+    to a temporary file next to it). Sequences are listed in the order of the
+    BAM header, unless there are more than 32,767 of them and they are not
+    sorted by name, in which case they are written in name order. Values are
+    stored as 32-bit floats, as in all bigWigs.
+
+**\--bigWig-dir**=*DIR*
+:   As per the `--keep-dir` option, change the output directory of the
+    bigWig files.
+
+**\--bigWig-ext**=*STR*
+:   As per the `--keep-ext` option, change the default bigWig filename
+    extension (.bw).
+
 **\--bed**
 :   Output a BGZF-compressed BED6 file of the alignments passing all filters
     within target regions. The file is gzip-readable and `tabix`-indexable
@@ -637,9 +656,10 @@ accomplished using `samtools` in the following manner during alignment:
     barcodes called as cells), one per line; anything after a tab, comma or
     space is ignored, so CSV files with the barcode in the first column work
     too. Other reads are left out of the filtered stats, outputs and barcode
-    table, as with `-r/-R`, but still count towards the unfiltered stats (as
-    blacklisted reads), and reads without a barcode are still reported as
-    such with `--sc`. Library complexity is then calculated within each
+    table, as with `-r/-R`, but still count towards the unfiltered stats, and
+    are reported separately as reads not in the whitelist (rather than as
+    blacklisted, so that the blacklisted fraction keeps its meaning). Reads
+    without a barcode are still reported as such with `--sc`. Library complexity is then calculated within each
     barcode, as with `--sc`.
     Barcodes must match exactly, including any "-1" suffix, and a warning is
     given if none of them do. Works with BAMs and `--frags`, and does not
