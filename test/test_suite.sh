@@ -1981,6 +1981,28 @@ test_bigwig_options() {
   assert_eq "json" "$(jq_get "$d/o.json" "d['quaqc_params']['bigWig']")" "True"
 }
 
+test_summary_table() {
+  local d="$1"
+  mkdir -p "$d/a" "$d/b"
+  cp "$TESTDIR/reads.bam" "$d/a/s1.bam"
+  echo "not a bam" > "$d/b/bad.bam"
+  cp "$TESTDIR/reads.bam" "$d/b/s3.bam"
+  "$QUAQC" -0 -c -j 3 --summary "$d/qc_mqc.tsv" -J "$d/o.json" -P "$TESTDIR/peak.bed" -T "$TESTDIR/tss.bed" \
+    "$d/a/s1.bam" "$d/b/bad.bam" "$d/b/s3.bam" >/dev/null 2>&1
+  # A MultiQC header, then one row per input in input order.
+  assert_eq "header" "$(head -1 "$d/qc_mqc.tsv")" "# id: 'quaqc'" || return 1
+  assert_eq "rows" "$(grep -v '^#' "$d/qc_mqc.tsv" | cut -f1 | tr '\n' ' ')" "sample $d/a/s1.bam $d/b/bad.bam $d/b/s3.bam " || return 1
+  assert_eq "failed" "$(grep -v '^#' "$d/qc_mqc.tsv" | awk -F'\t' 'NR == 3 { print $2, $NF }')" "NA NA" || return 1
+  local want
+  want=$(python3 -c "
+import json; d = json.load(open('$d/o.json'))
+n = [x for x in d['quaqc_reports'] if x['sample'].endswith('s1.bam')][0]['report']['filtered_read_stats']['nuclear']
+print('%d %.6g %.6g %.6g' % (n['alignment']['passing_filters'], n['library_complexity']['nrf'],
+  n['peaks']['fraction_of_reads_in_peaks'], n['tss']['tss_enrichment_score']))")
+  assert_eq "values" "$(grep -v '^#' "$d/qc_mqc.tsv" | awk -F'\t' 'NR == 1 { for (i = 1; i <= NF; i++) c[$i] = i }
+    NR == 2 { print $c["passing_nuclear"], $c["nrf"], $c["frip"], $c["tss_enrichment"] }')" "$want"
+}
+
 test_depths_stats_basic() {
   local d="$1"
   cp "$SHARED/basic_pe.bam"     "$d/b.bam"
@@ -2135,6 +2157,7 @@ for t in \
   bigwig_scaled \
   bigwig_many_sequences \
   bigwig_options \
+  summary_table \
   complexity_frags_out_unchanged \
   frags_depth_once \
   sc_whitelist_untagged \

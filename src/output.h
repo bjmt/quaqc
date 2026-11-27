@@ -37,6 +37,8 @@ int append_json_result(char *fn, results_t *results, const params_t *params);
 
 BGZF *init_bedGraph_f(const char *fn, const params_t *params, char **path);
 int rescale_bedGraph(const char *path, const double factor, const params_t *params);
+char *summary_row(const char *fn, const results_t *r, const params_t *params);
+int write_summary(const params_t *params, char **rows, const int n);
 int bigwig_init(void);
 void bigwig_cleanup(void);
 BGZF *init_bigwig_tmp_f(const char *fn, const params_t *params, char **path);

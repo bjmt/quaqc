@@ -373,6 +373,23 @@ supplied filename.
 Its layout is described in \f[CR]doc/json.md\f[R] within the quaqc
 repository.
 .TP
+\f[B]\-\-summary\f[R]=\f[I]FILE\f[R]
+Save a tab\-separated table of headline metrics with one row per sample,
+in the order the samples were given: read and passing read counts, the
+duplicate, mitochondrial, plastid, blacklisted and (with
+\f[CR]\-\-sc\-whitelist\f[R]) not\-in\-whitelist fractions, the average
+fragment size, the nucleosome\-free fraction and mono/NFR ratio, NRF,
+PBC1 and PBC2, genome coverage, and the number of peaks, FRiP and TSS
+enrichment when \f[CR]\-\-peaks\f[R]/\f[CR]\-\-call\-peaks\f[R] and
+\f[CR]\-\-tss\f[R] are used.
+Values are the same as in the JSON, unavailable ones (and every value of
+a sample which failed with \f[CR]\-c\f[R]) are written as NA, and no
+pass or fail thresholds are applied.
+The table starts with \f[CR]#\f[R] lines describing it for MultiQC, so a
+file named e.g.\ \f[CR]quaqc_mqc.tsv\f[R] is shown as a table by MultiQC
+without any plugin; other tools can skip these lines as comments.
+Gzipped if FILE ends in \[lq].gz\[rq] (MultiQC cannot read it then).
+.TP
 \f[B]\-S\f[R], \f[B]\-\-keep\f[R]
 Save the nuclear reads passing all filters in a new BAM.
 This will significantly slow down quaqc.

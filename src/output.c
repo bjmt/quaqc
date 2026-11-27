@@ -30,6 +30,7 @@
 #include <inttypes.h>
 #include "htslib/sam.h"
 #include "htslib/bgzf.h"
+#include "htslib/kstring.h"
 #include "bgzio.h"
 #include "quaqc.h"
 #include "zlib.h"
@@ -175,6 +176,9 @@ void check_output_paths(char **files, const int n, const params_t *params) {
   }
   if (params->quant_f != NULL) {
     add_out_path(&v, &v_n, &v_m, strdup(params->quant_f), "quant table", -1);
+  }
+  if (params->summary_f != NULL) {
+    add_out_path(&v, &v_n, &v_m, strdup(params->summary_f), "summary table", -1);
   }
   for (int i = 0; i < n; i++) {
     const char *fn = files[i];
@@ -522,6 +526,109 @@ write_bigwig_end:
   return ret;
 }
 
+// --summary ----------------------------------------------------------------------
+
+// Columns of the summary table: name, MultiQC title, description, and whether
+// the value is a count (otherwise a fraction or other number).
+static const struct { const char *name, *title, *desc; bool count; } sum_cols[] = {
+  { "reads", "Reads", "Total reads in the input", true },
+  { "mapped", "Mapped", "Mapped reads", true },
+  { "passing_nuclear", "Passing", "Nuclear reads passing all filters", true },
+  { "passing_fraction", "Passing frac.", "Fraction of effective reads which are nuclear and pass all filters", false },
+  { "duplicate_fraction", "Dups", "Fraction of nuclear reads flagged as duplicates", false },
+  { "mito_fraction", "Mito", "Fraction of effective reads on mitochondrial sequences", false },
+  { "plastid_fraction", "Plastid", "Fraction of effective reads on plastid sequences", false },
+  { "blacklisted_fraction", "Blacklisted", "Fraction of mapped reads not considered (target list, blacklist, read groups or -n)", false },
+  { "not_in_whitelist_fraction", "Not in whitelist", "Fraction of mapped reads without a barcode in --sc-whitelist", false },
+  { "fragment_size_average", "Frag. size", "Average size of passing nuclear fragments (bp)", false },
+  { "nfr_fraction", "NFR", "Fraction of nuclear fragments below 100 bp", false },
+  { "mono_to_nfr_ratio", "Mono/NFR", "Mono-nucleosomal (180-247 bp) over nucleosome-free fragments", false },
+  { "nrf", "NRF", "Non-redundant fraction of nuclear fragments", false },
+  { "pbc1", "PBC1", "PCR bottlenecking coefficient 1", false },
+  { "pbc2", "PBC2", "PCR bottlenecking coefficient 2", false },
+  { "genome_coverage", "Coverage", "Fraction of the effective nuclear genome covered by passing reads", false },
+  { "peaks", "Peaks", "Number of peaks (from --peaks or --call-peaks)", true },
+  { "frip", "FRiP", "Fraction of passing nuclear reads in peaks", false },
+  { "tss_enrichment", "TSS enrichment", "TSS enrichment score", false },
+};
+#define SUM_COLS_N ((int) (sizeof(sum_cols) / sizeof(sum_cols[0])))
+
+static void sum_num(kstring_t *s, const bool ok, const double v) {
+  if (ok) ksprintf(s, "\t%.6g", v);
+  else kputs("\tNA", s);
+}
+
+static void sum_int(kstring_t *s, const bool ok, const int64_t v) {
+  if (ok) ksprintf(s, "\t%"PRId64, v);
+  else kputs("\tNA", s);
+}
+
+// One tab-separated row for a sample (results NULL for a failed one).
+char *summary_row(const char *fn, const results_t *r, const params_t *params) {
+  kstring_t s = { 0, 0, NULL };
+  kputs(fn, &s);
+  if (r == NULL) {
+    for (int i = 0; i < SUM_COLS_N; i++) kputs("\tNA", &s);
+    return s.s;
+  }
+  const int64_t nucl = null_get(r->nucl, reads_n), filt = null_get(r->nucl, filt_n);
+  const int64_t all = frag_hist_n(r, params), nfr = frag_class_n(r, params, FRAG_NFR);
+  const globals_t *gl = r->nucl_shared;
+  const bool peaks = params->peaks != NULL || r->peaks_auto;
+  sum_int(&s, true, r->r_total);
+  sum_int(&s, true, r->r_mapped);
+  sum_int(&s, true, filt);
+  sum_num(&s, r->r_seen > 0, (double) filt / (double) r->r_seen);
+  sum_num(&s, nucl > 0, (double) null_get(r->nucl, dups_n) / (double) nucl);
+  sum_num(&s, r->r_seen > 0, (double) null_get(r->mito, reads_n) / (double) r->r_seen);
+  sum_num(&s, r->r_seen > 0, (double) null_get(r->pltd, reads_n) / (double) r->r_seen);
+  sum_num(&s, r->r_mapped > 0, (double) r->r_mapped_bl / (double) r->r_mapped);
+  sum_num(&s, params->sc_wl != NULL && r->r_mapped > 0, (double) r->r_not_listed / (double) r->r_mapped);
+  sum_num(&s, null_get(r->nucl, frags_n) > 0, null_get(r->nucl, avg_flen));
+  sum_num(&s, all > 0, (double) nfr / (double) all);
+  sum_num(&s, nfr > 0, (double) frag_class_n(r, params, FRAG_MONO) / (double) nfr);
+  sum_num(&s, gl->cx_total > 0, (double) gl->cx_distinct / (double) gl->cx_total);
+  sum_num(&s, gl->cx_distinct > 0, (double) gl->cx_m1 / (double) gl->cx_distinct);
+  sum_num(&s, gl->cx_m2 > 0, (double) gl->cx_m1 / (double) gl->cx_m2);
+  sum_num(&s, r->nucl != NULL, params->omit_depth ? null_get(r->nucl, naive_cov) : null_get(r->nucl, genom_cov));
+  sum_int(&s, peaks, null_get(r->nucl, peaks_n));
+  sum_num(&s, peaks, null_get(r->nucl, frip));
+  sum_num(&s, params->tss != NULL, null_get(r->nucl, tes));
+  return s.s;
+}
+
+// Writes the rows (one per input, in input order) after a MultiQC custom
+// content header, so files named *_mqc.tsv are picked up by MultiQC.
+int write_summary(const params_t *params, char **rows, const int n) {
+  BGZF *f = open_text_out(params->summary_f, is_gz_name(params->summary_f), params);
+  if (f == NULL) {
+    error(params->qerr, "Cannot create summary table '%s': %s", params->summary_f, strerror(errno));
+    return 1;
+  }
+  kstring_t s = { 0, 0, NULL };
+  kputs("# id: 'quaqc'\n# section_name: 'quaqc'\n"
+      "# description: 'ATAC-seq quality control metrics from quaqc v" QUAQC_VERSION ".'\n"
+      "# plot_type: 'table'\n# pconfig:\n#     id: 'quaqc_summary'\n#     namespace: 'quaqc'\n"
+      "# headers:\n", &s);
+  for (int i = 0; i < SUM_COLS_N; i++) {
+    ksprintf(&s, "#     %s:\n#         title: '%s'\n#         description: '%s'\n", sum_cols[i].name,
+        sum_cols[i].title, sum_cols[i].desc);
+    kputs(sum_cols[i].count ? "#         format: '{:,.0f}'\n" : "#         format: '{:,.3f}'\n", &s);
+  }
+  kputs("sample", &s);
+  for (int i = 0; i < SUM_COLS_N; i++) ksprintf(&s, "\t%s", sum_cols[i].name);
+  kputc('\n', &s);
+  int ret = bgzf_write(f, s.s, s.l) < 0;
+  for (int i = 0; i < n && !ret; i++) {
+    if (rows[i] == NULL) continue;
+    ret = bgzf_write(f, rows[i], strlen(rows[i])) < 0 || bgzf_write(f, "\n", 1) < 0;
+  }
+  free(s.s);
+  if (bgzf_close(f) < 0) ret = 1;
+  if (ret) error(params->qerr, "Failed to write summary table '%s'.", params->summary_f);
+  return ret;
+}
+
 // --frags-out ----------------------------------------------------------------------
 
 BGZF *init_frags_out_f(const char *fn, const params_t *params) {
@@ -848,6 +955,7 @@ int init_json(const params_t *params) {
   fjson_write(fjson, "    \"bedGraph_rpm\": %s,\n", strbool(params->bg_rpm));
   fjson_write(fjson, "    \"bedGraph_rpm_peaks\": %s,\n", strbool(params->bg_rpm_peaks));
   fjson_write(fjson, "    \"bigWig\": %s,\n", strbool(params->bigwig));
+  fjson_write(fjson, "    \"summary\": %s,\n", strbool(params->summary_f != NULL));
   if (params->chrom_sizes != NULL) {
     fjson_write(fjson, "    \"chrom_sizes\": \"%s\",\n", json_esc(params->chrom_sizes));
   } else {

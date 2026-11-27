@@ -41,6 +41,10 @@ CHANGES IN DEVELOPMENT VERSION
   system-wide shared libdeflate instead (see INSTALL); builds against a
   system-wide HTSlib (hts_dyn=1, as for Bioconda) are unaffected.
 
+* Added --summary to save a table of headline metrics with one row per
+  sample. It starts with a header for MultiQC, so naming it e.g.
+  quaqc_mqc.tsv puts quaqc results into MultiQC reports without a plugin.
+
 * Added --sc for single-cell data, which writes a per-barcode QC table
   (reads, fragments, duplicates, organelle and blacklist fractions, FRiP, TSS
   enrichment and nucleosome ratio) grouped by the CB tag (see --sc-tag). The per-barcode TSS enrichment is

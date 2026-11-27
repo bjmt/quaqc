@@ -68,6 +68,7 @@ static int                sample_success      = 0;
 static int                next_sample_idx     = 0;
 static pthread_t         *threads;
 static pthread_mutex_t    json_lock           = PTHREAD_MUTEX_INITIALIZER;
+static char             **summary_rows        = NULL;  // --summary, by input index
 static pthread_mutex_t    sample_success_lock = PTHREAD_MUTEX_INITIALIZER;
 static pthread_mutex_t    queue_lock          = PTHREAD_MUTEX_INITIALIZER;
 
@@ -172,6 +173,7 @@ enum opts_enum {
   BIGWIG,
   BIGWIG_DIR,
   BIGWIG_EXT,
+  SUMMARY,
   SC_WHITELIST,
   FRAGS_TN5
 };
@@ -264,6 +266,7 @@ static struct option opts_long[] = {
   { "bigWig",        no_argument,       0, BIGWIG        },
   { "bigWig-dir",    required_argument, 0, BIGWIG_DIR    },
   { "bigWig-ext",    required_argument, 0, BIGWIG_EXT    },
+  { "summary",       required_argument, 0, SUMMARY       },
   { "sc-whitelist",  required_argument, 0, SC_WHITELIST  },
   { "tn5-fwd",       required_argument, 0, TN5_FWD       },
   { "tn5-rev",       required_argument, 0, TN5_REV       },
@@ -345,6 +348,8 @@ static void help(void) {
     " -O, --output-ext     STR   Filename extension for output files. [%s]\n"
     " -0, --no-output            Suppress creation of output QC reports.\n"
     " -J, --json           FILE  Save combined QC as a JSON file. Use '-' for stdout.\n"
+    "     --summary        FILE  Save a table of headline metrics, one row per sample\n"
+    "                            (shown by MultiQC if named *_mqc.tsv).\n"
     "\n"
     "BAM options:\n"
     " -S, --keep                 Save passing nuclear reads in a new BAM file.\n"
@@ -910,6 +915,10 @@ run:
     pthread_mutex_unlock(&sample_success_lock);
 
 loop_end:
+
+    if (summary_rows != NULL) {
+      summary_rows[i] = summary_row(sample, results[my_tid]->success ? results[my_tid] : NULL, params);
+    }
 
     if (params->json != NULL) {
       pthread_mutex_lock(&json_lock);
@@ -1517,6 +1526,15 @@ static int quaqc_main(int argc, char *argv[]) {
           quit("--quant cannot be an empty string.");
         }
         break;
+      case SUMMARY:
+        if (params->summary_f != NULL) {
+          quit("--summary has already been set.");
+        }
+        params->summary_f = optarg;
+        if (strlen(params->summary_f) < 1) {
+          quit("--summary cannot be an empty string.");
+        }
+        break;
       case QUANT_INS:
         if (params->quant_ins) {
           quit("--quant-ins has already been set.");
@@ -1939,6 +1957,7 @@ static int quaqc_main(int argc, char *argv[]) {
   // Before init_json(), so a bad input does not leave a truncated JSON file.
   check_inputs(argv + optind, sample_count);
   check_output_paths(argv + optind, sample_count, params);
+  if (params->summary_f != NULL) summary_rows = alloc(sizeof(char *) * sample_count);
 
   time_t time_start = time(NULL);
 
@@ -1987,6 +2006,11 @@ static int quaqc_main(int argc, char *argv[]) {
   if (params->bigwig) bigwig_cleanup();
 
   if (params->quant_f != NULL) write_quant_table(params, quant);
+  if (summary_rows != NULL) {
+    if (write_summary(params, summary_rows, sample_count)) quit("Failed to write the summary table.");
+    for (int i = 0; i < sample_count; i++) free(summary_rows[i]);
+    free(summary_rows);
+  }
 
   if (params->json != NULL && finish_json()) {
     quit("Failed to finish generation of JSON file.");

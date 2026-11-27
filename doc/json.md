@@ -87,6 +87,7 @@ or null).
 | `quant_frag` | `--quant-frag` |
 | `bedGraph_scale`, `bedGraph_rpm`, `bedGraph_rpm_peaks` | `--bedGraph-scale` (1 when unset), `--bedGraph-rpm`, `--bedGraph-rpm-peaks` |
 | `bigWig` | `--bigWig` |
+| `summary` | `--summary` was given |
 | `sc`, `sc_tag`, `sc_min_frags` | `--sc`, `--sc-tag`, `--sc-min-frags` |
 | `sc_whitelist` | `--sc-whitelist` file (null when unset) |
 | `tn5_fwd`, `tn5_rev` | `--tn5-fwd`, `--tn5-rev` |

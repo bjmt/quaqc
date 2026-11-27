@@ -147,6 +147,7 @@ typedef struct params_t {
   char *frags_out_dir, *frags_out_ext;
   bool mapq255, quant_frag, bg_rpm, bg_rpm_peaks;
   bool bigwig;
+  char *summary_f;
   char *bw_dir, *bw_ext;
   double bg_scale;
   // --sc: per-barcode table; sc_tss holds the TSS intervals as given.

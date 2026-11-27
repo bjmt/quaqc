@@ -284,6 +284,22 @@ quaqc -0 --frags-out Sample.bam
 # -> Sample.fragments.tsv.gz
 ```
 
+### Summarising many samples
+
+For a quick overview of many samples, `--summary` writes one table with a
+row of headline metrics per sample (read counts, duplicate and organelle
+fractions, fragment sizes, library complexity, FRiP, TSS enrichment and so
+on):
+
+```sh
+quaqc -j 8 --peaks peaks.bed --tss tss.bed --summary quaqc_mqc.tsv *.bam
+```
+
+The table can be read by any tool that skips `#` comment lines, and when its
+name ends in `_mqc.tsv` it is picked up by
+[MultiQC](https://multiqc.info) as a table, so quaqc results can sit
+alongside those of other tools in a single MultiQC report.
+
 ### Comparing read quality thresholds
 
 Use `-n/--target-names` to restrict QC to a chromosome when exploring

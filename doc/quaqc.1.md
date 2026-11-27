@@ -317,6 +317,21 @@ accomplished using `samtools` in the following manner during alignment:
     extension to the supplied filename. Its layout is described in
     `doc/json.md` within the quaqc repository.
 
+**\--summary**=*FILE*
+:   Save a tab-separated table of headline metrics with one row per sample,
+    in the order the samples were given: read and passing read counts, the
+    duplicate, mitochondrial, plastid, blacklisted and (with
+    `--sc-whitelist`) not-in-whitelist fractions, the average fragment size,
+    the nucleosome-free fraction and mono/NFR ratio, NRF, PBC1 and PBC2,
+    genome coverage, and the number of peaks, FRiP and TSS enrichment when
+    `--peaks`/`--call-peaks` and `--tss` are used. Values are the same as in
+    the JSON, unavailable ones (and every value of a sample which failed with
+    `-c`) are written as NA, and no pass or fail thresholds are applied. The
+    table starts with `#` lines describing it for MultiQC, so a file named
+    e.g. `quaqc_mqc.tsv` is shown as a table by MultiQC without any plugin;
+    other tools can skip these lines as comments. Gzipped if FILE ends in
+    ".gz" (MultiQC cannot read it then).
+
 **-S**, **\--keep**
 :   Save the nuclear reads passing all filters in a new BAM. This will
     significantly slow down quaqc.
